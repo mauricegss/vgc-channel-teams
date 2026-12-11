@@ -71,7 +71,33 @@ const TeamCard = ({ team, isFavorite, onSelect, onToggleFavorite }: TeamCardProp
           )}
           {!team.pokepasteUrl && team.rentalCode && (
             <span className="text-[10px] text-amber-300/80 bg-amber-950/40 border border-amber-900/40 px-1.5 py-[1px] rounded">
-              sem composição
+              {team.teamImages && team.teamImages.length > 0
+                ? 'prints do time'
+                : 'sem composição'}
+            </span>
+          )}
+          {team.pasteSource === 'ai' && (
+            <span
+              className="text-[10px] text-purple-300 bg-purple-950/50 border border-purple-900/50 px-1.5 py-[1px] rounded"
+              title="Time lido nas imagens por IA gratuita"
+            >
+              🤖 IA
+            </span>
+          )}
+          {team.pasteSource === 'manual' && (
+            <span
+              className="text-[10px] text-emerald-300 bg-emerald-950/50 border border-emerald-900/50 px-1.5 py-[1px] rounded"
+              title="PokéPaste colado por você"
+            >
+              ✍️ seu
+            </span>
+          )}
+          {!team.pokepasteUrl && team.teamImages && team.teamImages.length > 0 && (
+            <span
+              className="text-[10px] text-sky-300/90 bg-sky-950/50 border border-sky-900/50 px-1.5 py-[1px] rounded"
+              title="Prints do time encontrados no vídeo/tweet"
+            >
+              🖼️ {team.teamImages.length}
             </span>
           )}
         </div>
@@ -83,7 +109,9 @@ const TeamCard = ({ team, isFavorite, onSelect, onToggleFavorite }: TeamCardProp
               team.team.map((poke, i) => <PokemonIcon key={i} name={poke.name} size={22} />)
             ) : (
               <span className="text-[10px] text-slate-600">
-                Código de réplica apenas — sem PokéPaste
+                {team.teamImages && team.teamImages.length > 0
+                  ? 'Prints do time — abra o card para ver'
+                  : 'Código de réplica apenas — sem PokéPaste'}
               </span>
             )}
           </div>

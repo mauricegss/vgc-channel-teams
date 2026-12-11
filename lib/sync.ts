@@ -5,6 +5,7 @@ import { parsePokepaste } from './showdown';
 import { extractRefs, pairCodesWithPastes } from './extract';
 import type { ExtractedRefs, PasteRef } from './extract';
 import { resolvePokepasteLinks } from './shortlinks';
+import { fetchTweetImagesAll, videoThumbnailImages } from './tweets';
 import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
 import {
   acquireSyncLock,
@@ -22,6 +23,8 @@ import type { Channel, ReceivedTeam, SyncResult } from './types';
 
 const MAX_TEAMS = 300;
 const PASTE_FETCH_CONCURRENCY = 6;
+/** Teto de buscas de tweet por sync (cada uma = 1 request grátis ao x.com). */
+const MAX_TWEET_FETCHES_PER_SYNC = 12;
 
 interface Candidate {
   video: FeedVideo;
@@ -29,6 +32,8 @@ interface Candidate {
   paste?: PasteRef;
   code?: string;
   creatorUrl?: string;
+  /** Prints do time (tweets/thumbnail) quando o vídeo não tem PokéPaste. */
+  images?: string[];
   /** Índice do par (paste/código) dentro do vídeo — só para exibição. */
   index: number;
 }
@@ -105,7 +110,12 @@ export async function runSync(): Promise<SyncResult> {
         // Respeita a janela de datas configurada em lib/config.ts
         if (!isWithinFeedWindow(video.publishedAt)) continue;
         const refs = extractRefs(video.description);
-        if (refs.pastes.length === 0 && refs.codes.length === 0 && refs.shortLinks.length === 0) {
+        if (
+          refs.pastes.length === 0 &&
+          refs.codes.length === 0 &&
+          refs.shortLinks.length === 0 &&
+          refs.tweets.length === 0
+        ) {
           continue;
         }
         perVideo.push({ video, channel, refs });
@@ -125,6 +135,41 @@ export async function runSync(): Promise<SyncResult> {
         item.refs.pastes = await resolvePokepasteLinks(item.refs.shortLinks);
       })
     );
+
+    // --- Fase 2a: prints do time para vídeos SEM PokéPaste (grátis: só HTTP) ---
+    // 1) imagens anexadas ao tweet do criador (folha do HOME: ataques + spreads)
+    // 2) fallback: frames da thumbnail do vídeo (URLs determinísticas, zero request)
+    const imagesByVideo = new Map<string, string[]>();
+    {
+      // Vídeos que já têm print salvo não são buscados de novo (idempotente)
+      const alreadyHasImages = new Set(
+        existingTeams
+          .filter(team => team.teamImages && team.teamImages.length > 0)
+          .map(team => team.videoId)
+      );
+      const needTweet = perVideo.filter(
+        item =>
+          item.refs.pastes.length === 0 &&
+          item.refs.tweets.length > 0 &&
+          !alreadyHasImages.has(item.video.videoId)
+      );
+      const tweetResults = await Promise.all(
+        needTweet.slice(0, MAX_TWEET_FETCHES_PER_SYNC).map(async item => ({
+          videoId: item.video.videoId,
+          images: await fetchTweetImagesAll(item.refs.tweets),
+        }))
+      );
+      for (const result of tweetResults) {
+        if (result.images.length > 0) imagesByVideo.set(result.videoId, result.images);
+      }
+      // Fallback (thumbnail) para quem não tem tweet ou cujo tweet falhou
+      for (const item of perVideo) {
+        if (item.refs.pastes.length > 0) continue; // tem paste → não precisa de print
+        if (imagesByVideo.has(item.video.videoId)) continue;
+        if (alreadyHasImages.has(item.video.videoId)) continue;
+        imagesByVideo.set(item.video.videoId, videoThumbnailImages(item.video.videoId));
+      }
+    }
 
     // --- Fase 2b: montar candidatos novos ---
     const candidates: Candidate[] = [];
@@ -155,9 +200,10 @@ export async function runSync(): Promise<SyncResult> {
             index: i,
           });
         });
-      } else if (!videosWithExistingPaste.has(video.videoId)) {
+      } else if (refs.codes.length > 0 && !videosWithExistingPaste.has(video.videoId)) {
         // Vídeo só com código de rental, sem PokéPaste
         // (pulado quando o vídeo já tem time completo com PokéPaste)
+        const images = imagesByVideo.get(video.videoId);
         refs.codes.forEach((code, i) => {
           const id = `${video.videoId}#code${code}`;
           if (seenIds.has(id)) return;
@@ -166,9 +212,30 @@ export async function runSync(): Promise<SyncResult> {
             video,
             channel,
             code,
+            ...(images && images.length > 0 ? { images } : {}),
             ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
             index: i,
           });
+        });
+      } else if (
+        refs.pastes.length === 0 &&
+        refs.codes.length === 0 &&
+        refs.tweets.length > 0 &&
+        !videosWithExistingPaste.has(video.videoId)
+      ) {
+        // Vídeo sem paste e sem código, mas com tweet do time → entra no feed
+        // só com os prints (o usuário vê a foto do time no card/modal)
+        const images = imagesByVideo.get(video.videoId);
+        if (!images || images.length === 0) continue;
+        const id = `${video.videoId}#images`;
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+        candidates.push({
+          video,
+          channel,
+          images,
+          ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
+          index: 0,
         });
       }
     }
@@ -191,7 +258,9 @@ export async function runSync(): Promise<SyncResult> {
     const videosWithPaste = new Set<string>();
 
     for (const { candidate, paste } of fetched) {
-      const { video, channel, code, paste: pasteRef, creatorUrl } = candidate;
+      const { video, channel, code, paste: pasteRef, creatorUrl, images } = candidate;
+      const withImages =
+        images && images.length > 0 ? { teamImages: images } : {};
 
       if (pasteRef) {
         videosWithPaste.add(video.videoId);
@@ -233,6 +302,23 @@ export async function runSync(): Promise<SyncResult> {
           publishedAt: video.publishedAt,
           rentalCode: code,
           ...(creatorUrl ? { creatorUrl } : {}),
+          ...withImages,
+          team: [],
+          extractedAt: now,
+        });
+      } else if (images && images.length > 0) {
+        // Só prints: vídeo com tweet do time, sem paste e sem código
+        newEntries.push({
+          id: `${video.videoId}#images`,
+          videoId: video.videoId,
+          videoTitle: video.title,
+          videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
+          thumbnailUrl: video.thumbnailUrl,
+          channelName: channel.name,
+          channelId: channel.id,
+          publishedAt: video.publishedAt,
+          ...(creatorUrl ? { creatorUrl } : {}),
+          teamImages: images,
           team: [],
           extractedAt: now,
         });
@@ -259,6 +345,16 @@ export async function runSync(): Promise<SyncResult> {
         if (!team.pokepasteId || team.rentalCode) continue;
         const code = enrichCodes.get(team.pokepasteId);
         if (code) team.rentalCode = code;
+      }
+    }
+
+    // Enriquece times existentes sem PokéPaste com prints descobertos agora
+    // (ex.: entradas antigas "só código" ganham a folha do tweet)
+    if (imagesByVideo.size > 0) {
+      for (const team of teams) {
+        if (team.pokepasteId || (team.teamImages && team.teamImages.length > 0)) continue;
+        const images = imagesByVideo.get(team.videoId);
+        if (images && images.length > 0) team.teamImages = images;
       }
     }
 

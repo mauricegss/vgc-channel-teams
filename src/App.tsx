@@ -150,6 +150,12 @@ function App() {
     [favoriteIds]
   );
 
+  const handleTeamUpdated = useCallback((updated: ReceivedTeam) => {
+    setTeams(prev => prev.map(item => (item.id === updated.id ? updated : item)));
+    setFavorites(prev => prev.map(item => (item.id === updated.id ? updated : item)));
+    setViewingTeam(updated);
+  }, []);
+
   return (
     <div className="flex h-screen overflow-hidden">
       {/* Painel esquerdo: feed de times novos */}
@@ -242,6 +248,7 @@ function App() {
           isFavorite={favoriteIds.has(viewingTeam.id)}
           onClose={() => setViewingTeam(null)}
           onToggleFavorite={toggleFavorite}
+          onUpdate={handleTeamUpdated}
         />
       )}
     </div>

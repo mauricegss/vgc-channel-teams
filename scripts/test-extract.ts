@@ -104,6 +104,29 @@ expect('código isolado', regirock.codes, ['YG2WQAS7NM']);
 expect('link encurtado capturado', regirock.shortLinks, ['https://t.co/qjVs4XsDkx']);
 expect('criador', regirock.creatorUrl, 'https://x.com/MattyiVGC');
 
+// ---------------------------------------------------------------------------
+// Tweet com prints do time (caso TheBattleRoom: "Team: <tweet>" + código)
+// ---------------------------------------------------------------------------
+const BATTLE = `Team: https://x.com/zeen172M/status/2128448375624454474
+Code: JSNQBK3FW6`;
+
+const battle = extractRefs(BATTLE);
+console.log('\n— TheBattleRoom (tweet prints) —');
+expect('tweet capturado', battle.tweets, ['https://x.com/zeen172M/status/2128448375624454474']);
+expect('código isolado', battle.codes, ['JSNQBK3FW6']);
+expect('sem paste direto', battle.pastes.length, 0);
+expect('linha "Team:" não vira criador', battle.creatorUrl, undefined);
+
+// Tweet duplicado + tweet com pontuação final
+const DUP = `Team: https://x.com/zeen172M/status/2128448375624454474
+Veja também: https://x.com/outro/status/1234567890123456789.`;
+const dup = extractRefs(DUP);
+console.log('\n— tweets deduplicados + pontuação —');
+expect('sem duplicata', dup.tweets, [
+  'https://x.com/zeen172M/status/2128448375624454474',
+  'https://x.com/outro/status/1234567890123456789',
+]);
+
 console.log('─'.repeat(50));
 if (failed > 0) {
   console.log(`${failed} teste(s) falharam`);

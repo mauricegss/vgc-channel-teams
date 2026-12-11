@@ -12,13 +12,29 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import channelsHandler from '../api/channels';
 import teamsHandler from '../api/teams';
 import favoritesHandler from '../api/favorites';
 import syncHandler from '../api/sync';
+import pasteHandler from '../api/paste';
 import type { ApiRequest, ApiResponse } from '../lib/http';
 
 const PORT = Number(process.env.API_PORT ?? 3001);
+
+// Carrega `.env` da raiz (se existir) sem dependências — GEMINI_API_KEY etc.
+// (os handlers leem process.env em tempo de execução, então dá tempo)
+const envPath = resolve(process.cwd(), '.env');
+if (existsSync(envPath)) {
+  for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (match && process.env[match[1]] === undefined) {
+      process.env[match[1]] = match[2].replace(/^["']|["']$/g, '');
+    }
+  }
+}
 
 type Handler = (req: ApiRequest, res: ApiResponse) => unknown;
 
@@ -27,6 +43,7 @@ const routes: Record<string, Handler> = {
   '/api/teams': teamsHandler,
   '/api/favorites': favoritesHandler,
   '/api/sync': syncHandler,
+  '/api/paste': pasteHandler,
 };
 
 /** Adapta o res nativo do Node à interface ApiResponse dos handlers. */
@@ -102,6 +119,6 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`🚀 API local rodando em http://localhost:${PORT}`);
-  console.log('   Rotas: /api/channels · /api/teams · /api/favorites · /api/sync');
+  console.log('   Rotas: /api/channels · /api/teams · /api/favorites · /api/sync · /api/paste');
   console.log('   Armazenamento: .local-store.json (apague o arquivo para zerar os dados)');
 });

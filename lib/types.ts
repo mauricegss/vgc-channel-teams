@@ -48,6 +48,15 @@ export interface ReceivedTeam {
   creatorUrl?: string;
   /** Pode estar vazio quando a descrição só tem o código de rental (sem PokéPaste). */
   team: Pokemon[];
+  /**
+   * Prints do time encontrados SEM PokéPaste — imagens do tweet do criador
+   * (folha do HOME com ataques/spreads) ou frames da thumbnail do vídeo.
+   */
+  teamImages?: string[];
+  /** Texto Showdown do time — gerado por IA ou colado manualmente pelo usuário. */
+  pokepasteText?: string;
+  /** Quem gerou o pokepasteText. */
+  pasteSource?: 'ai' | 'manual';
   extractedAt: string;
 }
 

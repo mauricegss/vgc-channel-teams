@@ -14,6 +14,8 @@ export interface ExtractedRefs {
   codes: string[];
   /** Links encurtados (t.co, bit.ly…) que podem esconder um PokéPaste. */
   shortLinks: string[];
+  /** Tweets com possível foto do time (folha do HOME com ataques/spreads). */
+  tweets: string[];
   creatorUrl?: string;
 }
 
@@ -25,6 +27,9 @@ const SHORT_LINK_RE =
 
 /** Links de redirecionamento do próprio YouTube (/redirect?q=...). */
 const YT_REDIRECT_RE = /https?:\/\/www\.youtube\.com\/redirect\?[^\s"']+/gi;
+
+/** Links de TWEET específico (com /status/) — onde criadores postam os prints. */
+const TWEET_RE = /https?:\/\/(?:www\.)?(?:twitter\.com|x\.com)\/[A-Za-z0-9_]+\/status\/\d+[^\s"')\]]*/gi;
 
 /**
  * Desembrulha links do YouTube (youtube.com/redirect?...&q=<url real>)
@@ -146,6 +151,16 @@ export function extractRefs(description: string): ExtractedRefs {
     }
   }
 
+  // --- Tweets (prints do time: folha do HOME com ataques/spreads) ---
+  const tweets: string[] = [];
+  const seenTweets = new Set<string>();
+  for (const match of effective.matchAll(TWEET_RE)) {
+    const url = match[0].replace(/[.,;:!?]+$/, '');
+    if (seenTweets.has(url)) continue;
+    seenTweets.add(url);
+    tweets.push(url);
+  }
+
   // --- Criador do time ---
   let creatorUrl: string | undefined;
   for (const rawLine of description.split(/\r?\n/)) {
@@ -156,7 +171,13 @@ export function extractRefs(description: string): ExtractedRefs {
     }
   }
 
-  return { pastes, codes, shortLinks, ...(creatorUrl ? { creatorUrl } : {}) };
+  return {
+    pastes,
+    codes,
+    shortLinks,
+    tweets,
+    ...(creatorUrl ? { creatorUrl } : {}),
+  };
 }
 
 /**

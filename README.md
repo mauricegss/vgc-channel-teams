@@ -37,8 +37,9 @@ nome do canal, data do vídeo, código de réplica e link do vídeo.
 lib/
   config.ts      ← AJUSTES DE FEED (janela de datas + busca profunda) — edite aqui como dev
   youtube.ts     ← resolve @handle → channel ID, RSS, aba "Vídeos" e API innertube
-  extract.ts     ← encontra PokéPastes, links encurtados e códigos de réplica
+  extract.ts     ← encontra PokéPastes, tweets, links encurtados e códigos de réplica
   shortlinks.ts  ← segue t.co/bit.ly etc. procurando um PokéPaste no destino
+  tweets.ts      ← lê as imagens (prints) de um tweet sem login
   pokepaste.ts   ← busca pokepast.es/{id}/json
   showdown.ts    ← parseia o texto Showdown em Pokemon[] (com apelidos: "MALKHUT (Froslass)")
   sync.ts        ← orquestra a sincronização (idempotente, com lock)
@@ -48,13 +49,17 @@ api/
   teams.ts       ← GET times do feed
   favorites.ts   ← GET/POST/DELETE favoritos
   sync.ts        ← GET (cron do Vercel) / POST (botão manual)
+  paste.ts       ← POST: gerar time com IA (Gemini) ou importar PokéPaste colado
 src/
   App.tsx        ← layout: [Feed | Canais | Favoritos]
-  components/    ← TeamPanel, TeamCard, TeamDetailModal, ChannelManager, PokemonIcon
+  components/    ← TeamPanel, TeamCard, TeamDetailModal, PokemonCard, ChannelManager, PokemonIcon
 scripts/
   local-server.ts   ← servidor de API local (npm run dev:api)
   dry-run.ts        ← testa a pipeline sem subir nada (npm run dry-run)
   test-nicknames.ts ← testa o parser de apelidos/espécies (npx tsx scripts/test-nicknames.ts)
+  test-extract.ts   ← testa extração (paste + código + tweet + t.co)
+  test-icons.ts     ← testa o mapeamento de ícones (megas → espécie base)
+  test-window.ts    ← testa a saída antecipada da busca profunda
 ```
 
 ## 🗓 Janela de datas do feed (`lib/config.ts`)
@@ -98,6 +103,27 @@ export const DEEP_FETCH_CONFIG = {
 > A primeira sincronização de um canal com muitos vídeos demora alguns segundos a mais
 > (depois é incremental).
 
+## 🖼️ Vídeo sem PokéPaste? Prints, IA e colar à mão
+
+Nem todo vídeo tem PokéPaste na descrição — alguns criadores mostram o time **só no vídeo**
+ou num **tweet**. Para esses casos o app tem três camadas (todas testadas com dados reais):
+
+1. **Prints automáticos e grátis** — se a descrição linka um tweet
+   (`x.com/…/status/…`), o app baixa a página do tweet (sem login, sem API do X) e guarda
+   as imagens anexadas: a folha do HOME com **ataques** e a folha com **spreads** aparecem
+   na galeria do card. Sem tweet? Usa os **frames da thumbnail** do vídeo como fallback.
+   O card ganha o selo `🖼️ n` e o texto "prints do time".
+2. **Gerar PokéPaste com IA (100% gratuito)** — botão **“🤖 Gerar time com IA grátis”**
+   no modal manda os prints para o **Gemini free tier** e devolve o texto Showdown, que é
+   parseado e salvo no time (selo `🤖 gerado por IA`). Exige a env `GEMINI_API_KEY`
+   (chave grátis em <https://aistudio.google.com/apikey>); sem a chave, o botão explica
+   como configurar. Use `GEMINI_MODEL` para trocar o modelo (padrão `gemini-2.5-flash`).
+3. **Colar à mão** — textarea com **parse ao vivo** (badge `n/6`), botão *Importar*,
+   copiar e restaurar — funciona para qualquer time, sem chave nenhuma (selo `✍️ colado por você`).
+
+O modal segue o layout do **VGC Roster**: grade dos 6 cards (item, habilidade, natureza
+colorida nos EVs rose/azul, movimentos 2×2) à esquerda; prints + IA + textarea à direita.
+
 ## 🧪 Testando localmente (sem Upstash, sem Vercel)
 
 O projeto tem um **modo local automático**: se as env vars do Upstash não existirem, os dados
@@ -134,6 +160,7 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
    - `UPSTASH_REDIS_REST_URL`
    - `UPSTASH_REDIS_REST_TOKEN`
    - `CRON_SECRET` (qualquer texto aleatório — protege o endpoint do cron)
+   - `GEMINI_API_KEY` (opcional — chave grátis para o botão "Gerar time com IA")
    > Com essas variáveis definidas, o app passa a usar o Upstash automaticamente
    > (sem elas, o modo local `.local-store.json` continua valendo).
 4. **Cron**: já configurado no `vercel.json` (`GET /api/sync` a cada hora). O Vercel injeta
@@ -143,11 +170,12 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
 
 ## ⚠️ Limitações conhecidas
 
-- **Código de réplica sem PokéPaste** não vira time (não existe API pública para resolver
-  código → composição). O card fica com a flag “sem composição”, exibindo o código.
-- **Link encurtado que cai num tweet** (t.co → x.com/...status) não é resolvido — não há
-  como ler tweets sem autenticação. Se o t.co apontar direto para o PokéPaste (comum),
-  funciona normalmente.
+- **Código de réplica sem PokéPaste** não vira composição automática (não existe API
+  pública para resolver código → time). O card fica com o código + selo "prints do time"
+  quando há imagens, e o modal permite gerar o time por IA ou colar o PokéPaste.
+- **Link encurtado que cai num tweet** (t.co → x.com/…/status): o tweet não é seguido
+  automaticamente (só links de tweet **diretos** na descrição geram prints). Se o t.co
+  apontar direto para o PokéPaste (comum), funciona normalmente.
 - **Vídeo removido/privado** depois de publicado: o RSS pode mantê-lo em cache, mas a
   descrição profunda não é mais baixável (o vídeo não entra no feed sem dados).
 - Vários times no mesmo vídeo: o pareamento paste ↔ código é **genérico** —
