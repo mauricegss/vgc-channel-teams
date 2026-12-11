@@ -2,7 +2,7 @@ import { fetchChannelAllVideos } from './youtube';
 import type { FeedVideo } from './youtube';
 import { fetchPokepaste } from './pokepaste';
 import { parsePokepaste } from './showdown';
-import { extractRefs } from './extract';
+import { extractRefs, pairCodesWithPastes } from './extract';
 import type { ExtractedRefs, PasteRef } from './extract';
 import { resolvePokepasteLinks } from './shortlinks';
 import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
@@ -128,19 +128,24 @@ export async function runSync(): Promise<SyncResult> {
 
     // --- Fase 2b: montar candidatos novos ---
     const candidates: Candidate[] = [];
+    /** pasteId → código descoberto para enriquecer times já salvos. */
+    const enrichCodes = new Map<string, string>();
 
     for (const { video, channel, refs } of perVideo) {
       if (refs.pastes.length === 0 && refs.codes.length === 0) continue;
 
       if (refs.pastes.length > 0) {
-        // Pares paste ↔ código (por posição, quando a contagem coincide)
+        // Pareamento genérico: código da mesma linha do paste + órfãos na ordem
+        const pairedCodes = pairCodesWithPastes(refs.pastes, refs.codes);
         refs.pastes.forEach((paste, i) => {
-          if (seenPastes.has(paste.id)) return;
+          const code = pairedCodes[i];
+          if (seenPastes.has(paste.id)) {
+            // Já existe um time deste paste — guarda o código para enriquecer
+            // o metadado se ele ainda não tiver (ex.: código visto só agora)
+            if (code) enrichCodes.set(paste.id, code);
+            return;
+          }
           seenPastes.add(paste.id);
-          let code: string | undefined;
-          if (refs.codes.length === refs.pastes.length) code = refs.codes[i];
-          else if (refs.pastes.length === 1) code = refs.codes[0];
-          else code = refs.codes[i];
           candidates.push({
             video,
             channel,
@@ -246,6 +251,16 @@ export async function runSync(): Promise<SyncResult> {
 
     // Remove do feed entradas fora da janela de datas (lib/config.ts)
     teams = teams.filter(team => !team.publishedAt || isWithinFeedWindow(team.publishedAt));
+
+    // Enriquece times existentes com códigos descobertos em syncs futuros
+    // (ex.: o código na mesma linha do paste só foi pareado agora)
+    if (enrichCodes.size > 0) {
+      for (const team of teams) {
+        if (!team.pokepasteId || team.rentalCode) continue;
+        const code = enrichCodes.get(team.pokepasteId);
+        if (code) team.rentalCode = code;
+      }
+    }
 
     // Ordena do mais recente para o mais antigo e limita o tamanho
     teams.sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));

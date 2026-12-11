@@ -10,7 +10,7 @@
  * parseados a partir dos PokéPastes.
  */
 import { resolveChannel, fetchChannelAllVideos, fetchChannelFeed } from '../lib/youtube';
-import { extractRefs } from '../lib/extract';
+import { extractRefs, pairCodesWithPastes } from '../lib/extract';
 import { resolvePokepasteLinks } from '../lib/shortlinks';
 import { fetchPokepaste } from '../lib/pokepaste';
 import { parsePokepaste } from '../lib/showdown';
@@ -62,7 +62,8 @@ for (const video of videos) {
     }`
   );
 
-  for (const paste of refs.pastes) {
+  const pairedCodes = pairCodesWithPastes(refs.pastes, refs.codes);
+  for (const [i, paste] of refs.pastes.entries()) {
     const data = await fetchPokepaste(paste.id);
     if (!data) {
       console.log(`  ✗ pokepaste indisponível: ${paste.url}`);
@@ -71,8 +72,9 @@ for (const video of videos) {
     const team = parsePokepaste(data.paste);
     totalTeams++;
     const withNick = team.filter(p => p.nickname);
+    const code = pairedCodes[i];
     console.log(
-      `  ✓ ${paste.url} → ${team.length} Pokémon: ${team
+      `  ✓ ${paste.url}${code ? ` (cód: ${code})` : ''} → ${team.length} Pokémon: ${team
         .map(p => (p.nickname ? `${p.name}“${p.nickname}”` : p.name))
         .join(', ')}${withNick.length ? '  (com apelidos)' : ''}`
     );

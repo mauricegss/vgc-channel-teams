@@ -143,8 +143,11 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
   funciona normalmente.
 - **Vídeo removido/privado** depois de publicado: o RSS pode mantê-lo em cache, mas a
   descrição profunda não é mais baixável (o vídeo não entra no feed sem dados).
-- Vários times no mesmo vídeo: os PokéPastes são pareados com os códigos pela **ordem de
-  aparecimento** na descrição — canais com formato muito particular podem errar o pareamento
-  (o time em si continua correto, vem do paste).
+- Vários times no mesmo vídeo: o pareamento paste ↔ código é **genérico** —
+  1) um código na **mesma linha** do link do paste pertence àquele time
+  (`His version: https://pokepast.es/xyz (8PCN0ATV5T)`), 2) códigos soltos
+  (linha isolada / "Rental Code: …") vão para os pastes sem código, na ordem.
+  Se a contagem não bate, cada time fica com o que é certo — o time em si
+  nunca é afetado (vem direto do paste).
 - **Apelidos com formato "Espécie Apelido"** (sem parênteses, ex.: `Froslass MALKHUT @ Item`)
   não são detectados — o Showdown exporta como `Apelido (Espécie)`, que é o formato suportado.

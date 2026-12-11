@@ -1,6 +1,12 @@
 export interface PasteRef {
   id: string;
   url: string;
+  /**
+   * Código de réplica encontrado na MESMA LINHA do link do paste.
+   * Ex.: "His version: https://pokepast.es/xyz (8PCN0ATV5T)" → 8PCN0ATV5T
+   * pertence a este time (regra genérica, vale para qualquer descrição).
+   */
+  code?: string;
 }
 
 export interface ExtractedRefs {
@@ -49,6 +55,8 @@ const CODE_BLOCKLIST = new Set([
   'SHOPIFY', 'AMAZON', 'GITHUB', 'SPONSORED', 'POKEPASTE', 'RENTAL',
   'RENTALS', 'TEAMS', 'VIDEO', 'MATCHUP', 'MATCHUPS', 'GUIDE', 'GUIDES',
   'REGIONALS', 'CHAMPION', 'WORLDCHAMPION', 'VGC', 'SINGLES', 'DOUBLES',
+  'CREATOR', 'VERSION', 'CREDITS', 'CREDIT', 'THUMBNAIL', 'INSPIRATION',
+  'SHOWDOWN', 'TOURNAMENT', 'RESULTS', 'TWITCH', 'STREAM', 'GAME',
 ]);
 
 const isValidCode = (value: string): boolean =>
@@ -62,22 +70,40 @@ const CREATOR_LINE_RE = /\b(?:criador(?:\s+da\s+equipe)?|criad[oa](?:\s+por)?|cr
 
 /**
  * Extrai de uma descrição de vídeo:
- * - links de PokéPaste (composição completa do time)
+ * - links de PokéPaste (composição completa do time), incluindo o código de
+ *   réplica que apareça na MESMA LINHA do link (quando houver)
  * - códigos de rental do SV (metadado)
+ * - links encurtados (t.co…) que podem esconder um PokéPaste
  * - link do criador do time, se houver
  */
 export function extractRefs(description: string): ExtractedRefs {
+  const redirectTargets = unwrapYoutubeRedirects(description);
   // Inclui URLs alvo de redirecionamentos do YouTube na busca
-  const effective = [description, ...unwrapYoutubeRedirects(description)].join('\n');
+  const effective = [description, ...redirectTargets].join('\n');
 
   // --- PokéPaste (ordem preservada, deduplicado por id) ---
+  // Varre linha a linha para capturar um código na MESMA LINHA do link:
+  //   "His version: https://pokepast.es/xyz (8PCN0ATV5T)" → code: 8PCN0ATV5T
   const pastes: PasteRef[] = [];
   const seenPastes = new Set<string>();
-  for (const match of effective.matchAll(PASTE_RE)) {
-    const id = match[1];
-    if (seenPastes.has(id)) continue;
-    seenPastes.add(id);
-    pastes.push({ id, url: `https://pokepast.es/${id}` });
+  const lines = [...description.split(/\r?\n/), ...redirectTargets];
+  for (const line of lines) {
+    for (const match of line.matchAll(PASTE_RE)) {
+      const id = match[1];
+      if (seenPastes.has(id)) continue;
+      seenPastes.add(id);
+
+      // Candidatos a código: a linha sem as URLs (evita pegar trecho da URL)
+      const withoutUrls = line.replace(/https?:\/\/\S+/g, ' ');
+      let code: string | undefined;
+      for (const token of withoutUrls.matchAll(/\b([A-Z0-9]{6,10})\b/g)) {
+        if (isValidCode(token[1])) {
+          code = token[1];
+          break;
+        }
+      }
+      pastes.push({ id, url: `https://pokepast.es/${id}`, ...(code ? { code } : {}) });
+    }
   }
 
   // --- Links encurtados (t.co etc.) — resolvidos depois, em sync ---
@@ -90,7 +116,7 @@ export function extractRefs(description: string): ExtractedRefs {
     shortLinks.push(url);
   }
 
-  // --- Códigos de rental ---
+  // --- Códigos de rental (órfãos: sem PokéPaste na linha) ---
   const codes: string[] = [];
   const seenCodes = new Set<string>();
   const pushCode = (code: string) => {
@@ -102,6 +128,9 @@ export function extractRefs(description: string): ExtractedRefs {
   for (const rawLine of description.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
+
+    // Linha com PokéPaste: o código dela (se houver) já foi atribuído ao paste
+    if (line.includes('pokepast.es')) continue;
 
     // Linha inteira é um código (ex.: "8M0BTF" sozinho na linha)
     if (/^[A-Z0-9]{6,10}$/.test(line)) {
@@ -128,4 +157,36 @@ export function extractRefs(description: string): ExtractedRefs {
   }
 
   return { pastes, codes, shortLinks, ...(creatorUrl ? { creatorUrl } : {}) };
+}
+
+/**
+ * Pareia códigos de rental com os PokéPastes de forma genérica:
+ *
+ *  1. Código da MESMA LINHA do paste (PasteRef.code) já pertence àquele time.
+ *  2. Códigos "órfãos" (linha isolada / "Rental Code: …") vão para os pastes
+ *     que ainda estão sem código, na ordem de aparição (1:1 quando bate).
+ *
+ * Vale para qualquer descrição, sem assumir estrutura fixa.
+ */
+export function pairCodesWithPastes(
+  pastes: PasteRef[],
+  codes: string[]
+): (string | undefined)[] {
+  const embedded = new Set(
+    pastes.map(paste => paste.code).filter((code): code is string => Boolean(code))
+  );
+  const orphans = codes.filter(code => !embedded.has(code));
+
+  const result: (string | undefined)[] = pastes.map(paste => paste.code);
+  const withoutCode: number[] = [];
+  pastes.forEach((paste, index) => {
+    if (!paste.code) withoutCode.push(index);
+  });
+
+  // Atribui na ordem enquanto houver órfãos disponíveis
+  withoutCode.forEach((index, position) => {
+    if (position < orphans.length) result[index] = orphans[position];
+  });
+
+  return result;
 }
