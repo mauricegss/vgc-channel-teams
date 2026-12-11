@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { FEED_CONFIG } from './config';
 
 const HEADERS = {
   'User-Agent':
@@ -102,4 +103,349 @@ export async function fetchChannelFeed(channelId: string): Promise<FeedVideo[]> 
       };
     })
     .filter(video => video.videoId);
+}
+
+// ============================================================================
+//  Profundidade além do RSS (o RSS só traz ~15 vídeos)
+// ============================================================================
+//
+//  Estratégia em duas camadas:
+//   1) Aba "Vídeos" do canal (HTML + continuação via API innertube/browse)
+//      → descobre os IDs de vídeos mais antigos, com data relativa ("2d ago").
+//   2) API innertube /player para cada ID fora do RSS
+//      → devolve descrição COMPLETA + data exata de publicação.
+
+const INNERTUBE_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
+const DEFAULT_CLIENT_VERSION = '2.20261209.09.00';
+const DEEP_CONCURRENCY = 6;
+
+export interface TabVideo {
+  videoId: string;
+  /** Data relativa exibida na aba ("2d ago", "1 week ago") */
+  relativeDate?: string;
+}
+
+export interface DeepFetchOptions {
+  /** Páginas da aba "Vídeos" (30 vídeos por página). */
+  maxPages: number;
+  /** Máximo de descrições buscadas fora do RSS por sincronização. */
+  maxDeepVideos: number;
+  /** Dias de folga ao estimar a data pela label relativa (é aproximada). */
+  dateMarginDays: number;
+}
+
+/** Extrai um objeto JSON balanceado que segue um marcador no HTML. */
+function extractBalancedJson(html: string, marker: string): unknown | null {
+  const start = html.indexOf(marker);
+  if (start < 0) return null;
+  const jsonStart = start + marker.length;
+  if (html[jsonStart] !== '{') return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = jsonStart; i < html.length; i++) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(html.slice(jsonStart, i + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Data relativa ("2d ago") dentro do lockupMetadataViewModel (layout novo). */
+function findRelativeDate(lockup: Record<string, unknown>): string | undefined {
+  const meta = lockup.metadata as Record<string, unknown> | undefined;
+  const contentMeta = (meta?.contentMetadataViewModel ?? {}) as Record<string, unknown>;
+  const rows = contentMeta.metadataRows;
+  if (!Array.isArray(rows)) return undefined;
+  for (const row of rows) {
+    const parts = (row as Record<string, unknown> | null)?.metadataParts;
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts) {
+      const text = (part as Record<string, unknown> | null)?.text as
+        | Record<string, unknown>
+        | undefined;
+      const content = text?.content;
+      if (typeof content === 'string' && /\bago\b/i.test(content)) return content;
+    }
+  }
+  return undefined;
+}
+
+/** Percorre o ytInitialData coletando os vídeos da aba (layout novo e antigo). */
+function collectTabVideos(node: unknown, out: TabVideo[]): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectTabVideos(item, out);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+
+  // Layout novo (2024+): lockupViewModel com contentId
+  const metadata = obj.metadata as Record<string, unknown> | undefined;
+  if (
+    typeof obj.contentId === 'string' &&
+    obj.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' &&
+    metadata?.lockupMetadataViewModel
+  ) {
+    const lockup = metadata.lockupMetadataViewModel as Record<string, unknown>;
+    const tab: TabVideo = { videoId: obj.contentId };
+    const relative = findRelativeDate(lockup);
+    if (relative) tab.relativeDate = relative;
+    out.push(tab);
+  }
+
+  // Layout antigo: videoRenderer
+  const renderer = obj.videoRenderer as Record<string, unknown> | undefined;
+  if (renderer && typeof renderer.videoId === 'string') {
+    const published = (renderer.publishedTimeText as Record<string, unknown> | undefined)
+      ?.simpleText;
+    out.push({
+      videoId: renderer.videoId,
+      ...(typeof published === 'string' ? { relativeDate: published } : {}),
+    });
+  }
+
+  for (const value of Object.values(obj)) collectTabVideos(value, out);
+}
+
+/** Primeiro token de continuação (próxima página da aba) na árvore. */
+function findContinuationToken(node: unknown): string | null {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const token = findContinuationToken(item);
+      if (token) return token;
+    }
+    return null;
+  }
+  const obj = node as Record<string, unknown>;
+  const command = obj.continuationCommand as Record<string, unknown> | undefined;
+  if (command && typeof command.token === 'string') return command.token;
+  for (const value of Object.values(obj)) {
+    const token = findContinuationToken(value);
+    if (token) return token;
+  }
+  return null;
+}
+
+const RELATIVE_UNIT_MS: Record<string, number> = {
+  minute: 60_000,
+  hour: 3_600_000,
+  day: 86_400_000,
+  week: 604_800_000,
+  month: 2_592_000_000,
+  year: 31_536_000_000,
+};
+
+const SHORT_RELATIVE_UNITS: Record<string, string> = {
+  d: 'day',
+  h: 'hour',
+  w: 'week',
+  m: 'month',
+  y: 'year',
+};
+
+/** Estima o timestamp de publicação a partir da data relativa ("2d ago"). */
+function estimateRelativeDate(relative: string): number | null {
+  const word = relative.match(/(\d+)\s*(minute|hour|day|week|month|year)s?\b/i);
+  if (word) {
+    const unit = RELATIVE_UNIT_MS[word[2].toLowerCase()];
+    if (unit) return Date.now() - Number(word[1]) * unit;
+  }
+  const short = relative.match(/(\d+)([dhmwy])\b/i);
+  if (short) {
+    const unitName = SHORT_RELATIVE_UNITS[short[2].toLowerCase()];
+    const unit = unitName ? RELATIVE_UNIT_MS[unitName] : undefined;
+    if (unit) return Date.now() - Number(short[1]) * unit;
+  }
+  if (/yesterday/i.test(relative)) return Date.now() - RELATIVE_UNIT_MS.day;
+  if (/today/i.test(relative)) return Date.now();
+  return null;
+}
+
+async function postJson(url: string, body: unknown): Promise<unknown> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { ...HEADERS, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ao chamar ${url}`);
+  return res.json();
+}
+
+/**
+ * Lista os IDs de vídeos da aba "Vídeos" do canal, paginando via API
+ * innertube/browse até o limite de páginas ou até passar da janela do feed.
+ */
+export async function fetchChannelVideoTab(
+  channelId: string,
+  opts: Pick<DeepFetchOptions, 'maxPages' | 'dateMarginDays'>
+): Promise<{ videos: TabVideo[]; clientVersion: string }> {
+  const html = await fetchText(`https://www.youtube.com/channel/${channelId}/videos`);
+  const initialData = extractBalancedJson(html, 'var ytInitialData = ');
+  const clientVersion =
+    html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/)?.[1] ?? DEFAULT_CLIENT_VERSION;
+
+  const videos: TabVideo[] = [];
+  const seen = new Set<string>();
+  const addPage = (page: unknown) => {
+    const pageVideos: TabVideo[] = [];
+    collectTabVideos(page, pageVideos);
+    for (const item of pageVideos) {
+      if (seen.has(item.videoId)) continue;
+      seen.add(item.videoId);
+      videos.push(item);
+    }
+  };
+
+  if (initialData) addPage(initialData);
+  let token = initialData ? findContinuationToken(initialData) : null;
+
+  // Data-limite com folga (a label relativa é aproximada)
+  const sinceMs = FEED_CONFIG.since ? Date.parse(FEED_CONFIG.since) : NaN;
+  const cutoffMs = Number.isNaN(sinceMs)
+    ? null
+    : sinceMs - opts.dateMarginDays * RELATIVE_UNIT_MS.day;
+
+  while (token && videos.length < opts.maxPages * 30) {
+    // Para de paginar quando a página mais antiga já passou da janela
+    if (cutoffMs !== null) {
+      const oldest = [...videos]
+        .reverse()
+        .map(item => (item.relativeDate ? estimateRelativeDate(item.relativeDate) : null))
+        .find(estimate => estimate !== null);
+      if (oldest !== null && oldest !== undefined && oldest < cutoffMs) break;
+    }
+
+    const page = await postJson(
+      `https://www.youtube.com/youtubei/v1/browse?key=${INNERTUBE_KEY}`,
+      {
+        context: { client: { clientName: 'WEB', clientVersion, hl: 'en', gl: 'US' } },
+        continuation: token,
+      }
+    );
+    addPage(page);
+    token = findContinuationToken(page);
+  }
+
+  return { videos, clientVersion };
+}
+
+/**
+ * Busca título + descrição COMPLETA + data exata de um vídeo via
+ * API innertube (funciona mesmo para vídeos fora do RSS).
+ * Retorna null quando o vídeo está indisponível.
+ */
+export async function fetchVideoDetails(
+  videoId: string,
+  clientVersion = DEFAULT_CLIENT_VERSION
+): Promise<FeedVideo | null> {
+  try {
+    const data = (await postJson(`https://www.youtube.com/youtubei/v1/player?key=${INNERTUBE_KEY}`, {
+      videoId,
+      context: { client: { clientName: 'WEB', clientVersion, hl: 'en', gl: 'US' } },
+      contentCheckOk: true,
+      racyCheckOk: true,
+    })) as Record<string, any>;
+
+    const details = data?.videoDetails;
+    if (!details || typeof details.shortDescription !== 'string') return null;
+
+    const publishDate = data?.microformat?.playerMicroformatRenderer?.publishDate;
+    if (typeof publishDate !== 'string') return null;
+    const publishedAt = new Date(publishDate);
+    if (Number.isNaN(publishedAt.getTime())) return null;
+
+    const thumbnails = details?.thumbnail?.thumbnails as { url?: string }[] | undefined;
+    const thumbUrl =
+      Array.isArray(thumbnails) && thumbnails.length > 0
+        ? thumbnails[thumbnails.length - 1].url
+        : undefined;
+
+    return {
+      videoId,
+      title: typeof details.title === 'string' ? details.title : '',
+      description: details.shortDescription,
+      publishedAt: publishedAt.toISOString(),
+      thumbnailUrl: thumbUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Busca TODOS os vídeos do canal dentro da janela do feed:
+ *  - RSS (descrição completa dos ~15 mais recentes)
+ *  + aba "Vídeos" (descobre IDs mais antigos) + innertube (descrição deles)
+ *
+ * `seenIds` evita refazer o download de descrições já processadas.
+ */
+export async function fetchChannelAllVideos(
+  channelId: string,
+  seenIds: Set<string>,
+  opts: DeepFetchOptions
+): Promise<FeedVideo[]> {
+  const rss = await fetchChannelFeed(channelId);
+  const rssIds = new Set(rss.map(video => video.videoId));
+
+  let tab: TabVideo[] = [];
+  let clientVersion = DEFAULT_CLIENT_VERSION;
+  try {
+    const result = await fetchChannelVideoTab(channelId, opts);
+    tab = result.videos;
+    clientVersion = result.clientVersion;
+  } catch {
+    // sem a aba, seguimos apenas com o RSS (degradação suave)
+  }
+
+  const sinceMs = FEED_CONFIG.since ? Date.parse(FEED_CONFIG.since) : NaN;
+  const cutoffMs = Number.isNaN(sinceMs)
+    ? null
+    : sinceMs - opts.dateMarginDays * RELATIVE_UNIT_MS.day;
+
+  const candidates: TabVideo[] = [];
+  const queued = new Set<string>();
+  for (const item of tab) {
+    if (candidates.length >= opts.maxDeepVideos) break;
+    if (rssIds.has(item.videoId) || seenIds.has(item.videoId) || queued.has(item.videoId)) {
+      continue;
+    }
+    if (cutoffMs !== null && item.relativeDate) {
+      const estimate = estimateRelativeDate(item.relativeDate);
+      if (estimate !== null && estimate < cutoffMs) continue;
+    }
+    queued.add(item.videoId);
+    candidates.push(item);
+  }
+
+  const deep: FeedVideo[] = [];
+  for (let i = 0; i < candidates.length; i += DEEP_CONCURRENCY) {
+    const batch = candidates.slice(i, i + DEEP_CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(item => fetchVideoDetails(item.videoId, clientVersion))
+    );
+    for (const video of results) {
+      if (video) deep.push(video);
+    }
+  }
+
+  return [...rss, ...deep];
 }

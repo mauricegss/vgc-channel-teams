@@ -1,19 +1,22 @@
-import { fetchChannelFeed } from './youtube';
+import { fetchChannelAllVideos } from './youtube';
 import type { FeedVideo } from './youtube';
 import { fetchPokepaste } from './pokepaste';
 import { parsePokepaste } from './showdown';
 import { extractRefs } from './extract';
-import type { PasteRef } from './extract';
-import { isWithinFeedWindow } from './config';
+import type { ExtractedRefs, PasteRef } from './extract';
+import { resolvePokepasteLinks } from './shortlinks';
+import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
 import {
   acquireSyncLock,
   releaseSyncLock,
   loadChannels,
   loadTeams,
   loadMeta,
+  loadSeenVideos,
   saveChannels,
   saveTeams,
   saveMeta,
+  saveSeenVideos,
 } from './redis';
 import type { Channel, ReceivedTeam, SyncResult } from './types';
 
@@ -32,8 +35,10 @@ interface Candidate {
 
 /**
  * Sincroniza todos os canais configurados:
- * 1. Busca o RSS de cada canal (já traz a descrição completa dos últimos ~15 vídeos)
+ * 1. Busca o RSS de cada canal (descrição completa dos últimos ~15 vídeos)
+ *    + a aba "Vídeos" para alcançar vídeos mais antigos (descrição via innertube)
  * 2. Extrai links de PokéPaste + códigos de rental das descrições
+ *    (resolve também links encurtados tipo t.co que escondem um PokéPaste)
  * 3. Baixa e parseia os PokéPastes novos (idempotente: não reprocessa o que já existe)
  * 4. Salva os times ordenados do mais recente para o mais antigo
  */
@@ -46,6 +51,8 @@ export async function runSync(): Promise<SyncResult> {
   try {
     const channels = await loadChannels();
     const existingTeams = await loadTeams();
+    const seenVideos = await loadSeenVideos();
+    const seenVideoSet = new Set(seenVideos);
     const errors: string[] = [];
     const now = new Date().toISOString();
 
@@ -53,20 +60,33 @@ export async function runSync(): Promise<SyncResult> {
       return { added: 0, total: existingTeams.length, errors: [] };
     }
 
-    // --- Fase 1: RSS de todos os canais em paralelo ---
+    // --- Fase 1: RSS + busca profunda de todos os canais em paralelo ---
     const feedResults = await Promise.allSettled(
       channels.map(async channel => ({
         channel,
-        videos: await fetchChannelFeed(channel.id),
+        videos: await fetchChannelAllVideos(channel.id, seenVideoSet, DEEP_FETCH_CONFIG),
       }))
     );
 
-    // --- Fase 2: extrair referências e montar candidatos novos ---
+    // --- Fase 2: extrair referências por vídeo ---
     const seenIds = new Set(existingTeams.map(team => team.id));
     const seenPastes = new Set(
       existingTeams.map(team => team.pokepasteId).filter((id): id is string => Boolean(id))
     );
-    const candidates: Candidate[] = [];
+    // Vídeos que já têm time com PokéPaste — não precisa resolver links de novo
+    const videosWithExistingPaste = new Set(
+      existingTeams
+        .filter(team => team.pokepasteId)
+        .map(team => team.videoId)
+    );
+
+    interface VideoRefs {
+      video: FeedVideo;
+      channel: Channel;
+      refs: ExtractedRefs;
+    }
+    const perVideo: VideoRefs[] = [];
+    const processedIds = new Set<string>();
     const touchedChannels: Channel[] = [];
 
     feedResults.forEach(result => {
@@ -79,46 +99,74 @@ export async function runSync(): Promise<SyncResult> {
       touchedChannels.push(channel);
 
       for (const video of videos) {
+        // Marca como examinado (evita rebaixar a descrição na próxima sync,
+        // inclusive de vídeos fora da janela que já temos)
+        processedIds.add(video.videoId);
         // Respeita a janela de datas configurada em lib/config.ts
         if (!isWithinFeedWindow(video.publishedAt)) continue;
         const refs = extractRefs(video.description);
-        if (refs.pastes.length === 0 && refs.codes.length === 0) continue;
-
-        if (refs.pastes.length > 0) {
-          // Pares paste ↔ código (por posição, quando a contagem coincide)
-          refs.pastes.forEach((paste, i) => {
-            if (seenPastes.has(paste.id)) return;
-            seenPastes.add(paste.id);
-            let code: string | undefined;
-            if (refs.codes.length === refs.pastes.length) code = refs.codes[i];
-            else if (refs.pastes.length === 1) code = refs.codes[0];
-            else code = refs.codes[i];
-            candidates.push({
-              video,
-              channel,
-              paste,
-              code,
-              ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
-              index: i,
-            });
-          });
-        } else {
-          // Vídeo só com código de rental, sem PokéPaste
-          refs.codes.forEach((code, i) => {
-            const id = `${video.videoId}#code${code}`;
-            if (seenIds.has(id)) return;
-            seenIds.add(id);
-            candidates.push({
-              video,
-              channel,
-              code,
-              ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
-              index: i,
-            });
-          });
+        if (refs.pastes.length === 0 && refs.codes.length === 0 && refs.shortLinks.length === 0) {
+          continue;
         }
+        perVideo.push({ video, channel, refs });
       }
     });
+
+    // Resolve links encurtados (t.co, bit.ly…) onde não há PokéPaste direto —
+    // ex.: "Colar: https://t.co/..." que redireciona para pokepast.es/...
+    const needResolution = perVideo.filter(
+      item =>
+        item.refs.pastes.length === 0 &&
+        item.refs.shortLinks.length > 0 &&
+        !videosWithExistingPaste.has(item.video.videoId)
+    );
+    await Promise.all(
+      needResolution.map(async item => {
+        item.refs.pastes = await resolvePokepasteLinks(item.refs.shortLinks);
+      })
+    );
+
+    // --- Fase 2b: montar candidatos novos ---
+    const candidates: Candidate[] = [];
+
+    for (const { video, channel, refs } of perVideo) {
+      if (refs.pastes.length === 0 && refs.codes.length === 0) continue;
+
+      if (refs.pastes.length > 0) {
+        // Pares paste ↔ código (por posição, quando a contagem coincide)
+        refs.pastes.forEach((paste, i) => {
+          if (seenPastes.has(paste.id)) return;
+          seenPastes.add(paste.id);
+          let code: string | undefined;
+          if (refs.codes.length === refs.pastes.length) code = refs.codes[i];
+          else if (refs.pastes.length === 1) code = refs.codes[0];
+          else code = refs.codes[i];
+          candidates.push({
+            video,
+            channel,
+            paste,
+            code,
+            ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
+            index: i,
+          });
+        });
+      } else if (!videosWithExistingPaste.has(video.videoId)) {
+        // Vídeo só com código de rental, sem PokéPaste
+        // (pulado quando o vídeo já tem time completo com PokéPaste)
+        refs.codes.forEach((code, i) => {
+          const id = `${video.videoId}#code${code}`;
+          if (seenIds.has(id)) return;
+          seenIds.add(id);
+          candidates.push({
+            video,
+            channel,
+            code,
+            ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
+            index: i,
+          });
+        });
+      }
+    }
 
     // --- Fase 3: baixar os PokéPastes novos (em lotes) ---
     const fetched: { candidate: Candidate; paste: { paste: string; author: string } | null }[] = [];
@@ -186,7 +234,11 @@ export async function runSync(): Promise<SyncResult> {
       }
     }
 
-    // Se o vídeo ganhou PokéPaste agora, remove entradas antigas "só código" dele
+    // Vídeos que já têm time completo (com PokéPaste) — entradas antigas
+    // "só código" desses vídeos são removidas (evita duplicata)
+    for (const team of [...existingTeams, ...newEntries]) {
+      if (team.pokepasteId) videosWithPaste.add(team.videoId);
+    }
     let teams = existingTeams.filter(
       team => !(videosWithPaste.has(team.videoId) && !team.pokepasteId)
     );
@@ -201,6 +253,8 @@ export async function runSync(): Promise<SyncResult> {
 
     await saveTeams(teams);
     if (touchedChannels.length > 0) await saveChannels(channels);
+    // Marca os vídeos examinados como processados (evita rebaixar descrições)
+    await saveSeenVideos([...seenVideos, ...processedIds]);
 
     const meta = await loadMeta();
     meta.lastSyncAt = now;

@@ -42,3 +42,30 @@ export function isWithinFeedWindow(publishedAt: string): boolean {
 
   return true;
 }
+
+/**
+ * ============================================================
+ *  BUSCA PROFUNDA — vídeos além das ~15 entradas do RSS
+ * ============================================================
+ *
+ * O RSS do YouTube só entrega os últimos ~15 vídeos. Para alcançar
+ * vídeos mais antigos (ex.: +15 vídeos publicados entre 02/12 e hoje),
+ * o app consulta a aba "Vídeos" do canal e baixa a descrição de cada
+ * vídeo novo pela API innertube.
+ *
+ *  - `maxPages`:    páginas da aba "Vídeos" (30 vídeos cada) por sync.
+ *  - `maxDeepVideos`: máximo de descrições baixadas fora do RSS por sync
+ *                     (depois que tudo é processado, syncs seguintes não
+ *                     refazem nada — os IDs ficam marcados como vistos).
+ *  - `dateMarginDays`: folga em dias ao estimar a data pela label relativa
+ *                     ("2d ago" etc.) — usada só para parar a paginação.
+ */
+export const DEEP_FETCH_CONFIG: {
+  maxPages: number;
+  maxDeepVideos: number;
+  dateMarginDays: number;
+} = {
+  maxPages: 3,
+  maxDeepVideos: 40,
+  dateMarginDays: 14,
+};

@@ -11,9 +11,13 @@ Canais configurados (ex.: https://www.youtube.com/@CybertronVGC)
         ▼
 Feed RSS do YouTube (sem API key!) ─── últimos ~15 vídeos com a descrição COMPLETA
         │
+        ├─▶ Além do RSS: aba "Vídeos" do canal (paginada) + API innertube
+        │   → busca a descrição de vídeos mais antigos (ex.: +15 vídeos
+        │     publicados entre 02/12 e hoje não ficam de fora)
         ▼
 Extração da descrição (sem assumir formato fixo — cada canal escreve do seu jeito):
   • links PokéPaste → composição completa do time
+  • links encurtados (t.co…) → seguidos até o destino; se for PokéPaste, entra
   • códigos de réplica (Rental Code / Réplica / linha isolada tipo J71RJ9N7D8)
   • link do criador da equipe (best effort)
         │
@@ -31,11 +35,12 @@ nome do canal, data do vídeo, código de réplica e link do vídeo.
 
 ```
 lib/
-  config.ts      ← AJUSTES DE FEED (janela de datas) — edite aqui como dev
-  youtube.ts     ← resolve @handle → channel ID + busca RSS (descrição completa)
-  extract.ts     ← encontra PokéPastes e códigos de réplica na descrição
+  config.ts      ← AJUSTES DE FEED (janela de datas + busca profunda) — edite aqui como dev
+  youtube.ts     ← resolve @handle → channel ID, RSS, aba "Vídeos" e API innertube
+  extract.ts     ← encontra PokéPastes, links encurtados e códigos de réplica
+  shortlinks.ts  ← segue t.co/bit.ly etc. procurando um PokéPaste no destino
   pokepaste.ts   ← busca pokepast.es/{id}/json
-  showdown.ts    ← parseia o texto Showdown em Pokemon[] (reaproveitado do vgc-team-space)
+  showdown.ts    ← parseia o texto Showdown em Pokemon[] (com apelidos: "MALKHUT (Froslass)")
   sync.ts        ← orquestra a sincronização (idempotente, com lock)
   redis.ts       ← armazenamento: Upstash Redis (produção) ou .local-store.json (dev)
 api/
@@ -47,8 +52,9 @@ src/
   App.tsx        ← layout: [Feed | Canais | Favoritos]
   components/    ← TeamPanel, TeamCard, TeamDetailModal, ChannelManager, PokemonIcon
 scripts/
-  local-server.ts ← servidor de API local (npm run dev:api)
-  dry-run.ts      ← testa a pipeline sem subir nada (npm run dry-run)
+  local-server.ts   ← servidor de API local (npm run dev:api)
+  dry-run.ts        ← testa a pipeline sem subir nada (npm run dry-run)
+  test-nicknames.ts ← testa o parser de apelidos/espécies (npx tsx scripts/test-nicknames.ts)
 ```
 
 ## 🗓 Janela de datas do feed (`lib/config.ts`)
@@ -65,8 +71,25 @@ export const FEED_CONFIG = {
   `until: '2026-12-02'` e deixe `since: null`).
 - A janela é aplicada em **novas sincronizações** e também **remove do feed** entradas já salvas
   que fiquem fora dela. **Favoritos nunca são afetados.**
-- Limitação: o RSS do YouTube retorna só os **últimos ~15 vídeos** por canal — se um canal postar
-  mais que 15 vídeos depois da data `since`, os antigos ficam de fora.
+
+### Busca profunda — mais que os ~15 vídeos do RSS
+
+O RSS do YouTube só devolve os **últimos ~15 vídeos**. Para um canal que publicou mais que
+15 vídeos dentro da janela, o app consulta a aba **"Vídeos"** do canal (até `maxPages`
+páginas de 30) e baixa a descrição dos vídeos que faltam pela API innertube do YouTube
+(sem API key). Os vídeos já processados ficam marcados como vistos — syncs seguintes não
+refazem download.
+
+```ts
+export const DEEP_FETCH_CONFIG = {
+  maxPages: 3,        // páginas da aba "Vídeos" (30 vídeos cada) por sync
+  maxDeepVideos: 40,  // máx. de descrições baixadas fora do RSS por sync
+  dateMarginDays: 14, // folga da data estimada ("2d ago") ao parar a paginação
+};
+```
+
+> A primeira sincronização de um canal com muitos vídeos demora alguns segundos a mais
+> (depois é incremental).
 
 ## 🧪 Testando localmente (sem Upstash, sem Vercel)
 
@@ -115,7 +138,13 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
 
 - **Código de réplica sem PokéPaste** não vira time (não existe API pública para resolver
   código → composição). O card fica com a flag “sem composição”, exibindo o código.
-- RSS entrega só os **últimos 15 vídeos** por canal (sem paginação de histórico).
+- **Link encurtado que cai num tweet** (t.co → x.com/...status) não é resolvido — não há
+  como ler tweets sem autenticação. Se o t.co apontar direto para o PokéPaste (comum),
+  funciona normalmente.
+- **Vídeo removido/privado** depois de publicado: o RSS pode mantê-lo em cache, mas a
+  descrição profunda não é mais baixável (o vídeo não entra no feed sem dados).
 - Vários times no mesmo vídeo: os PokéPastes são pareados com os códigos pela **ordem de
   aparecimento** na descrição — canais com formato muito particular podem errar o pareamento
   (o time em si continua correto, vem do paste).
+- **Apelidos com formato "Espécie Apelido"** (sem parênteses, ex.: `Froslass MALKHUT @ Item`)
+  não são detectados — o Showdown exporta como `Apelido (Espécie)`, que é o formato suportado.

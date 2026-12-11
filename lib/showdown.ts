@@ -33,8 +33,32 @@ const parseEvLine = (line: string): Stats => {
   return evs;
 };
 
-const normalizePokemonName = (name: string): string =>
-  name.replace(/\s+\((M|F)\)$/i, '').trim();
+/**
+ * Interpreta o header da linha de um Pokémon no formato Showdown:
+ *
+ *   "Froslass @ Item"                    → name: Froslass
+ *   "Froslass (F) @ Item"                → name: Froslass (só gênero)
+ *   "MALKHUT (Froslass) (F) @ Item"      → name: Froslass, nickname: MALKHUT
+ *   "NOT FAIR (Sneasler) @ Item"         → name: Sneasler, nickname: NOT FAIR
+ *
+ * O `name` SEMPRE vira a espécie — é ela que gera o ícone (Limitless).
+ * O apelido fica em `nickname` para exibição.
+ */
+const parseHeaderName = (raw: string): { name: string; nickname?: string } => {
+  let text = raw.trim();
+
+  // remove gênero no final: "... (M)" / "... (F)"
+  const gender = text.match(/^(.*?)\s*\((M|F)\)$/i);
+  if (gender) text = gender[1].trim();
+
+  // apelido (Espécie) — a espécie nunca contém parênteses no Showdown
+  const nick = text.match(/^(.+?)\s+\(([^()]+)\)$/);
+  if (nick) {
+    return { name: nick[2].trim(), nickname: nick[1].trim() };
+  }
+
+  return { name: text };
+};
 
 /**
  * Converte o texto Showdown de um PokéPaste no formato Pokemon do app.
@@ -50,8 +74,10 @@ export const parsePokepaste = (input: string): Pokemon[] => {
       const lines = block.split('\n').map(line => line.trim()).filter(Boolean);
       const header = lines[0] || '';
       const [rawName, ...itemParts] = header.split('@');
+      const { name, nickname } = parseHeaderName(rawName);
       const pokemon: Pokemon = {
-        name: normalizePokemonName(rawName.trim()),
+        name,
+        ...(nickname ? { nickname } : {}),
         item: itemParts.join('@').trim(),
         ability: '',
         moves: [],

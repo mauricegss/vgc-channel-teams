@@ -147,7 +147,11 @@ const KEYS = {
   favorites: 'vgc_new_favorites',
   meta: 'vgc_new_meta',
   lock: 'vgc_new_sync_lock',
+  seenVideos: 'vgc_new_seen_videos',
 } as const;
+
+/** Limite de IDs guardados (evita crescimento infinito do registro). */
+const MAX_SEEN_VIDEOS = 800;
 
 export async function loadChannels(): Promise<Channel[]> {
   return (await getStore().get<Channel[]>(KEYS.channels)) ?? [];
@@ -171,6 +175,19 @@ export async function loadFavorites(): Promise<ReceivedTeam[]> {
 
 export async function saveFavorites(favorites: ReceivedTeam[]): Promise<void> {
   await getStore().set(KEYS.favorites, favorites);
+}
+
+/**
+ * IDs de vídeos cujas descrições já foram processadas — evita baixar
+ * de novo a descrição de vídeos antigos que saíram do RSS.
+ */
+export async function loadSeenVideos(): Promise<string[]> {
+  return (await getStore().get<string[]>(KEYS.seenVideos)) ?? [];
+}
+
+export async function saveSeenVideos(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)].slice(0, MAX_SEEN_VIDEOS);
+  await getStore().set(KEYS.seenVideos, unique);
 }
 
 export async function loadMeta(): Promise<SyncMeta> {

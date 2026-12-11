@@ -138,7 +138,12 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 <div className="flex items-center gap-2.5 mb-2">
                   <PokemonIcon name={poke.name} size={36} />
                   <div className="min-w-0">
-                    <div className="font-bold text-sm text-slate-100 truncate">{poke.name}</div>
+                    <div className="font-bold text-sm text-slate-100 truncate">
+                      {poke.name}
+                      {poke.nickname && (
+                        <span className="text-slate-500 font-normal"> “{poke.nickname}”</span>
+                      )}
+                    </div>
                     <div className="text-[11px] text-slate-400 truncate">
                       {poke.item || 'Sem item'} • {displayNatureName(poke.nature)}
                     </div>

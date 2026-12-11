@@ -5,14 +5,16 @@
  *   npm run dry-run -- https://www.youtube.com/@CybertronVGC
  *   npm run dry-run -- @CybertronVGC
  *
- * Mostra: canal resolvido → vídeos do RSS → links/códigos extraídos →
- * times parseados a partir dos PokéPastes.
+ * Mostra: canal resolvido → vídeos (RSS + busca profunda além das 15
+ * entradas) → links/códigos extraídos (inclusive via t.co) → times
+ * parseados a partir dos PokéPastes.
  */
-import { resolveChannel, fetchChannelFeed } from '../lib/youtube';
+import { resolveChannel, fetchChannelAllVideos, fetchChannelFeed } from '../lib/youtube';
 import { extractRefs } from '../lib/extract';
+import { resolvePokepasteLinks } from '../lib/shortlinks';
 import { fetchPokepaste } from '../lib/pokepaste';
 import { parsePokepaste } from '../lib/showdown';
-import { FEED_CONFIG, isWithinFeedWindow } from '../lib/config';
+import { DEEP_FETCH_CONFIG, FEED_CONFIG, isWithinFeedWindow } from '../lib/config';
 
 const input = process.argv[2];
 if (!input) {
@@ -27,9 +29,13 @@ console.log(
 const channel = await resolveChannel(input);
 console.log(`✅ Canal: ${channel.name} (${channel.id})${channel.handle ? ` ${channel.handle}` : ''}`);
 
-const videos = await fetchChannelFeed(channel.id);
+const rssIds = new Set((await fetchChannelFeed(channel.id)).map(v => v.videoId));
+const videos = await fetchChannelAllVideos(channel.id, new Set(), DEEP_FETCH_CONFIG);
+const deepCount = videos.filter(v => !rssIds.has(v.videoId)).length;
 const inWindow = videos.filter(v => isWithinFeedWindow(v.publishedAt));
-console.log(`📰 Vídeos no feed RSS: ${videos.length} | dentro da janela: ${inWindow.length}\n`);
+console.log(
+  `📰 Vídeos: ${rssIds.size} no RSS + ${deepCount} via busca profunda = ${videos.length} | na janela: ${inWindow.length}\n`
+);
 
 let totalTeams = 0;
 let videosWithRefs = 0;
@@ -37,14 +43,23 @@ let videosWithRefs = 0;
 for (const video of videos) {
   const within = isWithinFeedWindow(video.publishedAt);
   const refs = extractRefs(video.description);
+
+  // Sem PokéPaste direto? Tenta resolver os links encurtados (t.co…)
+  if (refs.pastes.length === 0 && refs.shortLinks.length > 0) {
+    refs.pastes = await resolvePokepasteLinks(refs.shortLinks);
+  }
+
   if (refs.pastes.length === 0 && refs.codes.length === 0) continue;
   videosWithRefs++;
 
-  console.log(`${within ? '▶' : '⏭'} ${video.title}${within ? '' : ' (FORA DA JANELA — seria ignorado)'}`);
+  const source = rssIds.has(video.videoId) ? '' : ' [busca profunda]';
+  console.log(`${within ? '▶' : '⏭'} ${video.title}${source}${within ? '' : ' (FORA DA JANELA — seria ignorado)'}`);
   if (!within) continue;
   console.log(`  publicado: ${video.publishedAt}`);
   console.log(
-    `  pastes: ${refs.pastes.length} | códigos: ${refs.codes.join(', ') || '—'} | criador: ${refs.creatorUrl ?? '—'}`
+    `  pastes: ${refs.pastes.length} | códigos: ${refs.codes.join(', ') || '—'} | criador: ${refs.creatorUrl ?? '—'}${
+      refs.shortLinks.length ? ` | links encurtados: ${refs.shortLinks.length}` : ''
+    }`
   );
 
   for (const paste of refs.pastes) {
@@ -55,8 +70,11 @@ for (const video of videos) {
     }
     const team = parsePokepaste(data.paste);
     totalTeams++;
+    const withNick = team.filter(p => p.nickname);
     console.log(
-      `  ✓ ${paste.url} → ${team.length} Pokémon: ${team.map(p => p.name).join(', ')}`
+      `  ✓ ${paste.url} → ${team.length} Pokémon: ${team
+        .map(p => (p.nickname ? `${p.name}“${p.nickname}”` : p.name))
+        .join(', ')}${withNick.length ? '  (com apelidos)' : ''}`
     );
   }
   console.log('');

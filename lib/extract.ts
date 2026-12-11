@@ -6,10 +6,37 @@ export interface PasteRef {
 export interface ExtractedRefs {
   pastes: PasteRef[];
   codes: string[];
+  /** Links encurtados (t.co, bit.ly…) que podem esconder um PokéPaste. */
+  shortLinks: string[];
   creatorUrl?: string;
 }
 
 const PASTE_RE = /https?:\/\/pokepast\.es\/([A-Za-z0-9]+)/gi;
+
+/** Encurtadores comuns em descrições (o t.co do Twitter é o mais frequente). */
+const SHORT_LINK_RE =
+  /https?:\/\/(?:t\.co|bit\.ly|tinyurl\.com|goo\.gl|is\.gd|buff\.ly|tiny\.cc)\/[A-Za-z0-9_-]+/gi;
+
+/** Links de redirecionamento do próprio YouTube (/redirect?q=...). */
+const YT_REDIRECT_RE = /https?:\/\/www\.youtube\.com\/redirect\?[^\s"']+/gi;
+
+/**
+ * Desembrulha links do YouTube (youtube.com/redirect?...&q=<url real>)
+ * devolvendo as URLs alvo — o RSS costuma entregar os links externos assim.
+ */
+function unwrapYoutubeRedirects(description: string): string[] {
+  const targets: string[] = [];
+  for (const match of description.matchAll(YT_REDIRECT_RE)) {
+    try {
+      const url = new URL(match[0]);
+      const target = url.searchParams.get('q') ?? url.searchParams.get('url');
+      if (target) targets.push(target);
+    } catch {
+      // URL malformada — ignora
+    }
+  }
+  return targets;
+}
 
 /**
  * Palavras comuns em CAIXA ALTA que aparecem sozinhas em descrições mas
@@ -40,14 +67,27 @@ const CREATOR_LINE_RE = /\b(?:criador(?:\s+da\s+equipe)?|criad[oa](?:\s+por)?|cr
  * - link do criador do time, se houver
  */
 export function extractRefs(description: string): ExtractedRefs {
+  // Inclui URLs alvo de redirecionamentos do YouTube na busca
+  const effective = [description, ...unwrapYoutubeRedirects(description)].join('\n');
+
   // --- PokéPaste (ordem preservada, deduplicado por id) ---
   const pastes: PasteRef[] = [];
   const seenPastes = new Set<string>();
-  for (const match of description.matchAll(PASTE_RE)) {
+  for (const match of effective.matchAll(PASTE_RE)) {
     const id = match[1];
     if (seenPastes.has(id)) continue;
     seenPastes.add(id);
     pastes.push({ id, url: `https://pokepast.es/${id}` });
+  }
+
+  // --- Links encurtados (t.co etc.) — resolvidos depois, em sync ---
+  const shortLinks: string[] = [];
+  const seenShort = new Set<string>();
+  for (const match of effective.matchAll(SHORT_LINK_RE)) {
+    const url = match[0];
+    if (seenShort.has(url)) continue;
+    seenShort.add(url);
+    shortLinks.push(url);
   }
 
   // --- Códigos de rental ---
@@ -87,5 +127,5 @@ export function extractRefs(description: string): ExtractedRefs {
     }
   }
 
-  return { pastes, codes, ...(creatorUrl ? { creatorUrl } : {}) };
+  return { pastes, codes, shortLinks, ...(creatorUrl ? { creatorUrl } : {}) };
 }

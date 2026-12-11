@@ -8,7 +8,10 @@ export interface Stats {
 }
 
 export interface Pokemon {
+  /** Espécie (usada nos ícones) — ex.: "Froslass" */
   name: string;
+  /** Apelido do Pokémon no time, quando o PokéPaste usa "MALKHUT (Froslass)" */
+  nickname?: string;
   item: string;
   ability: string;
   moves: string[];
