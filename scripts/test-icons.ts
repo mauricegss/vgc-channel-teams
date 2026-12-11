@@ -12,6 +12,11 @@ const cases: [name: string, expected: string][] = [
   ['Charizard-Mega-X', 'charizard.png'],
   ['Froslass-Mega', 'froslass.png'],
   ['charizard-mega-y', 'charizard.png'],
+  // floette → eternal flower (floette-mega.png é placeholder 404 no Limitless)
+  ['Floette-Mega', 'floette-eternal.png'],
+  ['Floette', 'floette-eternal.png'],
+  ['floette', 'floette-eternal.png'],
+  ['Floette-Eternal', 'floette-eternal.png'],
   // nomes normais não podem ser afetados
   ['Gholdengo', 'gholdengo.png'],
   ['Ogerpon-Hearthflame', 'ogerpon-hearthflame.png'],
