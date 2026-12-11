@@ -80,6 +80,13 @@ páginas de 30) e baixa a descrição dos vídeos que faltam pela API innertube 
 (sem API key). Os vídeos já processados ficam marcados como vistos — syncs seguintes não
 refazem download.
 
+**Saída antecipada:** o RSS é o feed completo e ordenado — se o vídeo mais antigo dele já
+é anterior ao início da janela (`since`), então *todos* os vídeos da janela estão no RSS e
+a busca profunda é **pulada por completo** (nenhuma chamada extra). É o caso de canais com
+poucos vídeos na janela (ex.: CybertronVGC com 6 desde 02/12): o sync gasta **1 request**,
+não ~19. Canais de muito volume (RSS que não alcança `since`) continuam usando a busca
+profunda normalmente.
+
 ```ts
 export const DEEP_FETCH_CONFIG = {
   maxPages: 3,        // páginas da aba "Vídeos" (30 vídeos cada) por sync

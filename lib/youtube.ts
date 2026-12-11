@@ -431,6 +431,30 @@ export async function fetchVideoDetails(
 }
 
 /**
+ * Verdadeiro quando o RSS mais antigo já alcança o início da janela do feed.
+ *
+ * O RSS é o feed COMPLETO de uploads, ordenado do mais recente para o mais
+ * antigo. Se o item mais antigo já é anterior a `since`, então todo vídeo da
+ * janela é mais novo que ele e obrigatoriamente está no RSS — a busca
+ * profunda (aba "Vídeos" + innertube) não descobriria nada novo e pode ser
+ * pulada. Economiza ~18 requests por sync em canais onde o RSS já cobre a
+ * janela (ex.: CybertronVGC, com poucos vídeos desde 02/12).
+ */
+export function rssCoversWindow(
+  videos: Pick<FeedVideo, 'publishedAt'>[],
+  since: string | null
+): boolean {
+  if (!since || videos.length === 0) return false;
+  const sinceMs = Date.parse(since);
+  if (Number.isNaN(sinceMs)) return false;
+  const dates = videos
+    .map(video => Date.parse(video.publishedAt))
+    .filter(time => !Number.isNaN(time));
+  if (dates.length === 0) return false;
+  return Math.min(...dates) <= sinceMs;
+}
+
+/**
  * Busca TODOS os vídeos do canal dentro da janela do feed:
  *  - RSS (descrição completa dos ~15 mais recentes)
  *  + aba "Vídeos" (descobre IDs mais antigos) + innertube (descrição deles)
@@ -443,6 +467,10 @@ export async function fetchChannelAllVideos(
   opts: DeepFetchOptions
 ): Promise<FeedVideo[]> {
   const rss = await fetchChannelFeed(channelId);
+
+  // Saída antecipada: RSS já cobre a janela → nada a descobrir além dele
+  if (rssCoversWindow(rss, FEED_CONFIG.since)) return rss;
+
   const rssIds = new Set(rss.map(video => video.videoId));
 
   let tab: TabVideo[] = [];
