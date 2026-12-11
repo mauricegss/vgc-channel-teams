@@ -18,7 +18,7 @@ Extração da descrição (sem assumir formato fixo — cada canal escreve do se
   • link do criador da equipe (best effort)
         │
         ▼
-Baixa e parseia os PokéPastes novos → salva no Upstash Redis
+Baixa e parseia os PokéPastes novos → salva (Upstash Redis em produção / arquivo local em dev)
         │
         ▼
 Painel "Feed de times novos" — ★ favorita para o painel da direita
@@ -37,7 +37,7 @@ lib/
   pokepaste.ts   ← busca pokepast.es/{id}/json
   showdown.ts    ← parseia o texto Showdown em Pokemon[] (reaproveitado do vgc-team-space)
   sync.ts        ← orquestra a sincronização (idempotente, com lock)
-  redis.ts       ← Upstash Redis (canais, times, favoritos, meta, lock)
+  redis.ts       ← armazenamento: Upstash Redis (produção) ou .local-store.json (dev)
 api/
   channels.ts    ← GET/POST/DELETE canais
   teams.ts       ← GET times do feed
@@ -47,7 +47,8 @@ src/
   App.tsx        ← layout: [Feed | Canais | Favoritos]
   components/    ← TeamPanel, TeamCard, TeamDetailModal, ChannelManager, PokemonIcon
 scripts/
-  dry-run.ts     ← testa a pipeline SEM Redis/deploy
+  local-server.ts ← servidor de API local (npm run dev:api)
+  dry-run.ts      ← testa a pipeline sem subir nada (npm run dry-run)
 ```
 
 ## 🗓 Janela de datas do feed (`lib/config.ts`)
@@ -67,19 +68,33 @@ export const FEED_CONFIG = {
 - Limitação: o RSS do YouTube retorna só os **últimos ~15 vídeos** por canal — se um canal postar
   mais que 15 vídeos depois da data `since`, os antigos ficam de fora.
 
-## 🚀 Rodando localmente
+## 🧪 Testando localmente (sem Upstash, sem Vercel)
+
+O projeto tem um **modo local automático**: se as env vars do Upstash não existirem, os dados
+são gravados em **`.local-store.json`** na raiz (apague o arquivo para zerar).
 
 ```bash
 npm install
 
-# 1) Teste da pipeline sem Redis nem deploy (mostra times extraídos de um canal):
-npm run dry-run -- https://www.youtube.com/@CybertronVGC
+# Tudo junto (API na porta 3001 + frontend na 5173 com proxy de /api):
+npm run dev:all
+# → abra http://localhost:5173
 
-# 2) App completo (precisa do Redis + API rodando → use vercel dev):
-npx vercel dev
+# Ou em dois terminais:
+npm run dev:api   # servidor de API local
+npm run dev       # frontend (Vite)
 ```
 
-## 🚀 Deploy (Vercel + Upstash)
+Teste da pipeline **sem subir nem servidor** (só extração, mostra os times do canal):
+
+```bash
+npm run dry-run -- https://www.youtube.com/@CybertronVGC
+```
+
+> ⚠️ Os dados locais **não migram** para o Upstash depois do deploy — o banco da produção
+> começa vazio (é só sincronizar de novo lá).
+
+### Subindo para produção (Upstash + Vercel)
 
 1. **Upstash Redis** (plano grátis): crie um banco e copie `UPSTASH_REDIS_REST_URL` e
    `UPSTASH_REDIS_REST_TOKEN`.
@@ -89,6 +104,8 @@ npx vercel dev
    - `UPSTASH_REDIS_REST_URL`
    - `UPSTASH_REDIS_REST_TOKEN`
    - `CRON_SECRET` (qualquer texto aleatório — protege o endpoint do cron)
+   > Com essas variáveis definidas, o app passa a usar o Upstash automaticamente
+   > (sem elas, o modo local `.local-store.json` continua valendo).
 4. **Cron**: já configurado no `vercel.json` (`GET /api/sync` a cada hora). O Vercel injeta
    `Authorization: Bearer $CRON_SECRET` automaticamente quando a variável existe.
 5. Com o site aberto, o frontend também atualiza a cada **5 minutos** e há o botão

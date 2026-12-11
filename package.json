@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:api": "tsx scripts/local-server.ts",
+    "dev:all": "concurrently -k -n api,web \"npm run dev:api\" \"npm run dev\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "vercel": "vercel dev",
-    "dry-run": "npx -y tsx scripts/dry-run.ts"
+    "dry-run": "tsx scripts/dry-run.ts"
   },
   "dependencies": {
     "@upstash/redis": "^1.38.4",
@@ -22,7 +24,9 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
+    "concurrently": "^9.1.2",
     "tailwindcss": "^4.3.0",
+    "tsx": "^4.19.2",
     "typescript": "~6.0.2",
     "vite": "^8.0.12"
   }
