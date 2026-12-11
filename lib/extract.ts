@@ -1,0 +1,91 @@
+export interface PasteRef {
+  id: string;
+  url: string;
+}
+
+export interface ExtractedRefs {
+  pastes: PasteRef[];
+  codes: string[];
+  creatorUrl?: string;
+}
+
+const PASTE_RE = /https?:\/\/pokepast\.es\/([A-Za-z0-9]+)/gi;
+
+/**
+ * Palavras comuns em CAIXA ALTA que aparecem sozinhas em descrições mas
+ * nunca são um código de rental (os códigos reais são tipo 8M0BTF / J71RJ9N7D8).
+ */
+const CODE_BLOCKLIST = new Set([
+  'SUBSCRIBE', 'SUBSCRIBERS', 'THANKS', 'POKEMON', 'SWITCH', 'NINTENDO',
+  'DISCORD', 'TWITTER', 'INSTAGRAM', 'YOUTUBE', 'PATREON', 'REGULATION',
+  'STREAM', 'STREAMLABS', 'MERCH', 'TIKTOK', 'FACEBOOK', 'TWITCH',
+  'SHOPIFY', 'AMAZON', 'GITHUB', 'SPONSORED', 'POKEPASTE', 'RENTAL',
+  'RENTALS', 'TEAMS', 'VIDEO', 'MATCHUP', 'MATCHUPS', 'GUIDE', 'GUIDES',
+  'REGIONALS', 'CHAMPION', 'WORLDCHAMPION', 'VGC', 'SINGLES', 'DOUBLES',
+]);
+
+const isValidCode = (value: string): boolean =>
+  /^[A-Z0-9]{6,10}$/.test(value) && !CODE_BLOCKLIST.has(value);
+
+/**
+ * Procura a linha de crédito do criador do time ("Criador da Equipe: https://x.com/...")
+ * sem confundir com crédito de miniatura/arte.
+ */
+const CREATOR_LINE_RE = /\b(?:criador(?:\s+da\s+equipe)?|criad[oa](?:\s+por)?|creator|created\s+by|team\s+by|feito\s+por|autor(?:\s+do\s+time)?)\b\s*[:\-–]?\s*(https?:\/\/[^\s]+)/i;
+
+/**
+ * Extrai de uma descrição de vídeo:
+ * - links de PokéPaste (composição completa do time)
+ * - códigos de rental do SV (metadado)
+ * - link do criador do time, se houver
+ */
+export function extractRefs(description: string): ExtractedRefs {
+  // --- PokéPaste (ordem preservada, deduplicado por id) ---
+  const pastes: PasteRef[] = [];
+  const seenPastes = new Set<string>();
+  for (const match of description.matchAll(PASTE_RE)) {
+    const id = match[1];
+    if (seenPastes.has(id)) continue;
+    seenPastes.add(id);
+    pastes.push({ id, url: `https://pokepast.es/${id}` });
+  }
+
+  // --- Códigos de rental ---
+  const codes: string[] = [];
+  const seenCodes = new Set<string>();
+  const pushCode = (code: string) => {
+    if (!isValidCode(code) || seenCodes.has(code)) return;
+    seenCodes.add(code);
+    codes.push(code);
+  };
+
+  for (const rawLine of description.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Linha inteira é um código (ex.: "8M0BTF" sozinho na linha)
+    if (/^[A-Z0-9]{6,10}$/.test(line)) {
+      pushCode(line);
+      continue;
+    }
+
+    // Linha menciona rental/código/réplica (ex.: "Rental Code: 8M0BTF", "Réplica: J71RJ9N7D8")
+    if (/(?:rental|código|codigo|code|réplica|replica)/i.test(line)) {
+      for (const m of line.matchAll(/\b([A-Z0-9]{6,10})\b/g)) {
+        pushCode(m[1]);
+      }
+    }
+  }
+
+  // --- Criador do time ---
+  let creatorUrl: string | undefined;
+  for (const rawLine of description.split(/\r?\n/)) {
+    const m = rawLine.match(CREATOR_LINE_RE);
+    if (m && m[1]) {
+      creatorUrl = m[1];
+      break;
+    }
+  }
+
+  return { pastes, codes, ...(creatorUrl ? { creatorUrl } : {}) };
+}
