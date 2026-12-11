@@ -115,9 +115,44 @@ export async function fetchChannelFeed(channelId: string): Promise<FeedVideo[]> 
 //   2) API innertube /player para cada ID fora do RSS
 //      → devolve descrição COMPLETA + data exata de publicação.
 
-const INNERTUBE_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
 const DEFAULT_CLIENT_VERSION = '2.20261209.09.00';
 const DEEP_CONCURRENCY = 6;
+
+interface InnertubeCreds {
+  apiKey: string;
+  clientVersion: string;
+}
+
+/**
+ * Extrai as credenciais innertube (API key + versão do client) do HTML
+ * de qualquer página do YouTube — nada hardcoded: a chave é pública e
+ * muda de contexto, por isso é lida da própria página em tempo de execução.
+ */
+function parseInnertubeCreds(html: string): Partial<InnertubeCreds> {
+  const apiKey = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/)?.[1];
+  const clientVersion = html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/)?.[1];
+  return {
+    ...(apiKey ? { apiKey } : {}),
+    ...(clientVersion ? { clientVersion } : {}),
+  };
+}
+
+let cachedCreds: InnertubeCreds | null = null;
+
+/** Busca as credenciais numa página do YouTube (cache por processo). */
+async function fetchInnertubeCreds(): Promise<InnertubeCreds> {
+  if (cachedCreds) return cachedCreds;
+  const html = await fetchText('https://www.youtube.com/');
+  const parsed = parseInnertubeCreds(html);
+  if (!parsed.apiKey) {
+    throw new Error('Não foi possível obter a credencial innertube do YouTube.');
+  }
+  cachedCreds = {
+    apiKey: parsed.apiKey,
+    clientVersion: parsed.clientVersion ?? DEFAULT_CLIENT_VERSION,
+  };
+  return cachedCreds;
+}
 
 export interface TabVideo {
   videoId: string;
@@ -297,11 +332,15 @@ async function postJson(url: string, body: unknown): Promise<unknown> {
 export async function fetchChannelVideoTab(
   channelId: string,
   opts: Pick<DeepFetchOptions, 'maxPages' | 'dateMarginDays'>
-): Promise<{ videos: TabVideo[]; clientVersion: string }> {
+): Promise<{ videos: TabVideo[]; creds: InnertubeCreds }> {
   const html = await fetchText(`https://www.youtube.com/channel/${channelId}/videos`);
   const initialData = extractBalancedJson(html, 'var ytInitialData = ');
-  const clientVersion =
-    html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/)?.[1] ?? DEFAULT_CLIENT_VERSION;
+
+  // Credenciais innertube lidas do próprio HTML (fallback: outra página do YT)
+  const parsed = parseInnertubeCreds(html);
+  const creds: InnertubeCreds = parsed.apiKey
+    ? { apiKey: parsed.apiKey, clientVersion: parsed.clientVersion ?? DEFAULT_CLIENT_VERSION }
+    : await fetchInnertubeCreds();
 
   const videos: TabVideo[] = [];
   const seen = new Set<string>();
@@ -335,9 +374,9 @@ export async function fetchChannelVideoTab(
     }
 
     const page = await postJson(
-      `https://www.youtube.com/youtubei/v1/browse?key=${INNERTUBE_KEY}`,
+      `https://www.youtube.com/youtubei/v1/browse?key=${creds.apiKey}`,
       {
-        context: { client: { clientName: 'WEB', clientVersion, hl: 'en', gl: 'US' } },
+        context: { client: { clientName: 'WEB', clientVersion: creds.clientVersion, hl: 'en', gl: 'US' } },
         continuation: token,
       }
     );
@@ -345,7 +384,7 @@ export async function fetchChannelVideoTab(
     token = findContinuationToken(page);
   }
 
-  return { videos, clientVersion };
+  return { videos, creds };
 }
 
 /**
@@ -355,12 +394,12 @@ export async function fetchChannelVideoTab(
  */
 export async function fetchVideoDetails(
   videoId: string,
-  clientVersion = DEFAULT_CLIENT_VERSION
+  creds: InnertubeCreds
 ): Promise<FeedVideo | null> {
   try {
-    const data = (await postJson(`https://www.youtube.com/youtubei/v1/player?key=${INNERTUBE_KEY}`, {
+    const data = (await postJson(`https://www.youtube.com/youtubei/v1/player?key=${creds.apiKey}`, {
       videoId,
-      context: { client: { clientName: 'WEB', clientVersion, hl: 'en', gl: 'US' } },
+      context: { client: { clientName: 'WEB', clientVersion: creds.clientVersion, hl: 'en', gl: 'US' } },
       contentCheckOk: true,
       racyCheckOk: true,
     })) as Record<string, any>;
@@ -407,11 +446,11 @@ export async function fetchChannelAllVideos(
   const rssIds = new Set(rss.map(video => video.videoId));
 
   let tab: TabVideo[] = [];
-  let clientVersion = DEFAULT_CLIENT_VERSION;
+  let creds: InnertubeCreds | null = null;
   try {
     const result = await fetchChannelVideoTab(channelId, opts);
     tab = result.videos;
-    clientVersion = result.clientVersion;
+    creds = result.creds;
   } catch {
     // sem a aba, seguimos apenas com o RSS (degradação suave)
   }
@@ -437,13 +476,21 @@ export async function fetchChannelAllVideos(
   }
 
   const deep: FeedVideo[] = [];
-  for (let i = 0; i < candidates.length; i += DEEP_CONCURRENCY) {
-    const batch = candidates.slice(i, i + DEEP_CONCURRENCY);
-    const results = await Promise.all(
-      batch.map(item => fetchVideoDetails(item.videoId, clientVersion))
-    );
-    for (const video of results) {
-      if (video) deep.push(video);
+  if (candidates.length > 0) {
+    try {
+      creds ??= await fetchInnertubeCreds();
+      const activeCreds = creds;
+      for (let i = 0; i < candidates.length; i += DEEP_CONCURRENCY) {
+        const batch = candidates.slice(i, i + DEEP_CONCURRENCY);
+        const results = await Promise.all(
+          batch.map(item => fetchVideoDetails(item.videoId, activeCreds))
+        );
+        for (const video of results) {
+          if (video) deep.push(video);
+        }
+      }
+    } catch {
+      // sem credencial innertube → mantém só o RSS (degradação suave)
     }
   }
 

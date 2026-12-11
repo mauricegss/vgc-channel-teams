@@ -1,6 +1,10 @@
 export const getPokeIcon = (name: string): string => {
   if (!name) return 'https://r2.limitlesstcg.net/pokemon/gen9/unown.png';
-  const sanitized = name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+  const cleaned = name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+  // O Limitless não tem arte de alguns megas → usa a espécie base
+  // (ex.: Charizard-Mega-Y → charizard, Froslass-Mega → froslass)
+  const withoutMega = cleaned.replace(/-mega(-[xy])?$/, '');
+  const sanitized = withoutMega || cleaned;
   return `https://r2.limitlesstcg.net/pokemon/gen9/${sanitized}.png`;
 };
 
