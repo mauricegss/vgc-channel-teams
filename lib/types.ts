@@ -1,3 +1,5 @@
+import type { ExtractedRefs } from './extract';
+
 export interface Stats {
   hp: number;
   atk: number;
@@ -57,6 +59,34 @@ export interface ReceivedTeam {
   extractedAt: string;
 }
 
+/** Trecho do vídeo onde a tela do time pode aparecer (capítulo ou vídeo inteiro). */
+export interface FrameWindow {
+  start: number;
+  end: number;
+  label?: string;
+  /** Código já pareado com um PokéPaste — mantém o índice, mas não varre. */
+  skip?: boolean;
+}
+
+/**
+ * Vídeo que ainda precisa ter os prints extraídos do próprio vídeo.
+ *
+ * Fica persistido no meta (e não é derivado do RSS): assim o sync continua
+ * tentando mesmo quando o vídeo já saiu das ~15 entradas do RSS. Guarda só os
+ * trechos (pequenos) em vez da descrição inteira.
+ */
+export interface FrameBacklogItem {
+  videoId: string;
+  channelId: string;
+  channelName: string;
+  videoTitle: string;
+  videoUrl: string;
+  thumbnailUrl: string;
+  publishedAt: string;
+  windows: FrameWindow[];
+  refs: ExtractedRefs;
+}
+
 export interface SyncMeta {
   lastSyncAt?: string;
   lastSyncResult?: {
@@ -69,6 +99,8 @@ export interface SyncMeta {
    * tentativa). Evita re-varrer o mesmo vídeo a cada sync por alguns dias.
    */
   frameScanMisses?: Record<string, string>;
+  /** Fila persistente de vídeos que ainda precisam dos prints. */
+  frameBacklog?: Record<string, FrameBacklogItem>;
 }
 
 export interface SyncResult {

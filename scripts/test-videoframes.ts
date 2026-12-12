@@ -5,7 +5,7 @@
  */
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { buildTeamWindows, extractTeamFrameGroups } from '../lib/videoframes';
+import { buildTeamWindowsForRefs, extractTeamFrameGroups } from '../lib/videoframes';
 import { fetchInnertubeCreds, fetchVideoDetails } from '../lib/youtube';
 
 const videoId = process.argv[2] ?? 'GZziv3EzUNQ';
@@ -16,9 +16,13 @@ async function main() {
   const video = await fetchVideoDetails(videoId, creds);
   if (!video) throw new Error('vídeo indisponível');
 
-  const windows = buildTeamWindows(video.description);
+  const windows = buildTeamWindowsForRefs(video.description);
   console.log(`   ${windows.length} trecho(s) de time:`);
   for (const window of windows) {
+    if (window.skip) {
+      console.log('   • (pareado com PokéPaste — pulado)');
+      continue;
+    }
     console.log(
       `   • ${window.label ?? '(sem capítulo)'}: ${window.start}s → ${window.end}s ` +
       `(${window.end - window.start}s)`

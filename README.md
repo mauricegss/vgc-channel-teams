@@ -149,7 +149,8 @@ Assim um vídeo de “10 times” gera 10 cards, cada um com a tela do time cert
 > A varredura é por amostragem (seek direto em pontos do capítulo), não baixa o vídeo
 > inteiro: cada vídeo gasta ~30–60s de rede. A varredura densa só roda quando falta uma
 > aba, e para no instante em que ela aparece. O sync processa até 3 vídeos novos por vez
-> (`MAX_FRAME_VIDEOS_PER_SYNC` em `lib/sync.ts`); o restante entra nos syncs seguintes.
+> (`MAX_FRAME_VIDEOS_PER_SYNC` em `lib/sync.ts`); prints já extraídos em disco não contam
+> para esse teto. O restante entra nos syncs seguintes.
 > Vídeos onde as telas não apareceram ficam registrados por 7 dias antes de nova tentativa.
 
 O modal segue o layout do **VGC Roster**: grade dos 6 cards (item, habilidade, natureza

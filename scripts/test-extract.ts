@@ -2,7 +2,7 @@
  * Teste da extração genérica de referências + pareamento paste ↔ código.
  * Uso: npx tsx scripts/test-extract.ts
  */
-import { extractRefs, pairCodesWithPastes } from '../lib/extract';
+import { extractRefs, pairCodesWithPastes, unpairedCodeEntries } from '../lib/extract';
 
 let failed = 0;
 const expect = (label: string, actual: unknown, wanted: unknown) => {
@@ -126,6 +126,53 @@ expect('sem duplicata', dup.tweets, [
   'https://x.com/zeen172M/status/2128448375624454474',
   'https://x.com/outro/status/1234567890123456789',
 ]);
+
+// ---------------------------------------------------------------------------
+// Descrição mista (pastes + times "Nome: CÓDIGO" + código embutido)
+// Não pode roubar códigos de times separados para preencher outros pastes
+// ---------------------------------------------------------------------------
+const MIXED = `Teams:
+Specs Pult: YV6MNB8XNF
+Beat up Pult Terrakion: UJ2HP189U6
+Band Pult: https://pokepast.es/9cf9a249be2ce9b5
+Mamoswine: https://pokepast.es/c60eeb3654954ce1
+Meganium Latias: https://pokepast.es/1e83660604e31571 (335663PKHB)
+Baxcalibur: GPWRJ7LGFG
+AV Bax Snow: https://pokepast.es/91073bf09cb99fe0
+Thumbnail: https://x.com/KUREIRO_Natsuhi
+Sponsor: STREAMLABS`;
+
+const mixed = extractRefs(MIXED);
+console.log('\n— descrição mista (pastes + códigos rotulados) —');
+expect('qtd de pastes', mixed.pastes.length, 4);
+expect('códigos só de times sem paste', mixed.codes, ['YV6MNB8XNF', 'UJ2HP189U6', 'GPWRJ7LGFG']);
+expect(
+  'pareamento preserva só o código embutido (não rouba os outros)',
+  pairCodesWithPastes(mixed.pastes, mixed.codeEntries),
+  [undefined, undefined, '335663PKHB', undefined]
+);
+expect(
+  'códigos não pareados mantêm os nomes',
+  unpairedCodeEntries(mixed),
+  [
+    { code: 'YV6MNB8XNF', label: 'specs pult' },
+    { code: 'UJ2HP189U6', label: 'beat up pult terrakion' },
+    { code: 'GPWRJ7LGFG', label: 'baxcalibur' },
+  ]
+);
+
+// Código rotulado com o MESMO nome de um paste sem código → pareia pelo nome
+const LABELED_MATCH = `Team Alpha: https://pokepast.es/1111aaaa
+Team Beta: Z9X8C7V6B5
+Alpha: A1S2D3F4G5`;
+const labeled = extractRefs(LABELED_MATCH);
+console.log('\n— pareamento por nome exato —');
+expect(
+  'casa Alpha com Team Alpha e preserva Team Beta separado',
+  pairCodesWithPastes(labeled.pastes, labeled.codeEntries),
+  ['A1S2D3F4G5']
+);
+expect('sobra só Beta sem paste', unpairedCodeEntries(labeled), [{ code: 'Z9X8C7V6B5', label: 'beta' }]);
 
 console.log('─'.repeat(50));
 if (failed > 0) {

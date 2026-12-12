@@ -28,6 +28,8 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
+import { extractRefs, normalizeLabel, pairCodesWithPastes } from './extract';
+import type { ExtractedRefs } from './extract';
 
 const execFileAsync = promisify(execFile);
 
@@ -66,6 +68,46 @@ const GREEN_MIN_FRACTION = 0.0015;
 const SIDE_W = 0.07;
 
 export type TeamTab = 'moves' | 'stats';
+
+const TABS: TeamTab[] = ['moves', 'stats'];
+
+/** Nome do arquivo de print de uma aba (compilação leva o número do time). */
+function frameFileName(videoId: string, index: number, tab: TeamTab, multi: boolean): string {
+  return multi ? `${videoId}-${index + 1}-${tab}.jpg` : `${videoId}-${tab}.jpg`;
+}
+
+/**
+ * Verdadeiro quando TODOS os prints do vídeo já estão em `public/frames`
+ * (mesmo critério do cache de `extractTeamFrameGroups`). O sync usa isso para
+ * não gastar a cota de varredura com vídeos que nem vão à rede.
+ */
+export function hasCachedTeamFrames(videoId: string, description: string): boolean {
+  return hasCachedTeamFramesForWindows(videoId, buildTeamWindowsForRefs(description));
+}
+
+function activeCacheComplete(
+  counts: number[],
+  activeCount: number
+): boolean {
+  if (activeCount === 0) return true;
+  if (activeCount === 1) return counts[0] === TABS.length;
+  return counts.every(count => count > 0) && new Set(counts).size === 1;
+}
+
+/** Mesma checagem de cache, mas a partir dos trechos já persistidos na fila. */
+export function hasCachedTeamFramesForWindows(
+  videoId: string,
+  windows: Pick<TeamSegment, 'start' | 'end' | 'label' | 'skip'>[]
+): boolean {
+  const multi = windows.length > 1;
+  const activeCounts = windows
+    .map((window, i) => ({ window, i }))
+    .filter(({ window }) => !window.skip)
+    .map(({ i }) =>
+      TABS.filter(tab => existsSync(resolve(FRAMES_DIR, frameFileName(videoId, i, tab, multi)))).length
+    );
+  return activeCacheComplete(activeCounts, activeCounts.length);
+}
 
 export interface TeamWindow {
   start: number;
@@ -149,9 +191,111 @@ export function parseTeamWindow(description: string): TeamWindow {
 /** Trecho do vídeo que mostra UM time (capítulo de compilação). */
 export interface TeamSegment extends TeamWindow {
   label?: string;
+  /** Código pareado com PokéPaste — mantém o índice, mas não varre. */
+  skip?: boolean;
 }
 
 const RE_INTRO_CHAPTER = /^(intro|introduction|overview|in[íi]cio|welcome|come[çc]o)\b/i;
+
+const MATCH_STOPWORDS = new Set([
+  'sample', 'samples', 'plus', 'ft', 'feat', 'featuring', 'breakdown',
+  'guide', 'pokemon', 'vgc', 'regulation', 'reg', 'new', 'best', 'full',
+  'vs', 'part', 'partes', 'video',
+]);
+
+function matchTokens(text: string | undefined): string[] {
+  const normalized = normalizeLabel(text);
+  if (!normalized) return [];
+  return normalized.split(' ').filter(token => token && !MATCH_STOPWORDS.has(token));
+}
+
+function chapterSegments(chapters: Chapter[]): TeamSegment[] {
+  const segments: TeamSegment[] = [];
+  for (let i = 0; i < chapters.length; i++) {
+    const { start, title } = chapters[i];
+    const next = chapters[i + 1];
+    const end = next && next.start > start ? next.start : start + DEFAULT_WINDOW_S;
+    if (end - start < 20) continue;
+    if (RE_INTRO_CHAPTER.test(title)) continue;
+    segments.push({ start, end: Math.min(end, start + MAX_WINDOW_S), label: title });
+  }
+  return segments;
+}
+
+function scoreSegment(entryTokens: string[], chapterTitle: string): number {
+  if (entryTokens.length === 0) return 0;
+  const titleTokens = new Set(matchTokens(chapterTitle));
+  if (titleTokens.size === 0) return 0;
+  const hits = entryTokens.filter(token => titleTokens.has(token)).length;
+  const coverage = hits / entryTokens.length;
+  if (coverage < 0.6) return 0;
+  let score = coverage === 1 ? 4 : 2;
+  if (titleTokens.size === entryTokens.length) score += 0.5;
+  if (/\b(sample|team|teams|rental|rentals|replica|r[eé]plica|code|codes|breakdown|build)\b/i.test(chapterTitle)) {
+    score += 1;
+  }
+  return score;
+}
+
+function bestMatchingSegment(label: string | undefined, segments: TeamSegment[]): TeamSegment | undefined {
+  const tokens = matchTokens(label);
+  if (tokens.length === 0 || segments.length === 0) return undefined;
+  let best: { seg: TeamSegment; score: number } | undefined;
+  for (const seg of segments) {
+    const score = scoreSegment(tokens, seg.label ?? '');
+    if (score <= 0) continue;
+    if (!best || score > best.score) best = { seg, score };
+  }
+  return best?.seg;
+}
+
+/**
+ * Planeja os trechos de vídeo alinhados aos códigos de réplica da descrição:
+ * - Em vídeos mistos/rotulados ("Specs Pult: YV6..."), casa cada código não
+ *   pareado com um PokéPaste ao capítulo correspondente pelo nome do time.
+ * - Em compilações sem rótulos ("Code: X" + capítulos por time), mantém o
+ *   pareamento por ordem dos capítulos.
+ * - Em vídeos simples (1 código sem rótulo ou só tweet), usa `buildTeamWindows`.
+ */
+export function buildTeamWindowsForRefs(
+  description: string,
+  refs: ExtractedRefs = extractRefs(description)
+): TeamSegment[] {
+  if (refs.codes.length === 0) return buildTeamWindows(description);
+
+  const paired = pairCodesWithPastes(refs.pastes, refs.codeEntries);
+  const pairedSet = new Set(paired.filter((code): code is string => Boolean(code)));
+  const unpaired = refs.codeEntries.filter(entry => !pairedSet.has(entry.code));
+  if (unpaired.length === 0) return [];
+
+  const hasLabels = unpaired.some(entry => Boolean(entry.label));
+  const baseWindows = buildTeamWindows(description);
+
+  // Sem rótulos e 1 código só (ou compilação com mesmo nº de capítulos):
+  // preserva exatamente o comportamento clássico.
+  if (!hasLabels) {
+    if (unpaired.length === 1 && refs.codes.length === 1) return baseWindows;
+    if (baseWindows.length >= unpaired.length && refs.codes.length === unpaired.length) {
+      return baseWindows.slice(0, unpaired.length);
+    }
+  }
+
+  const segments = chapterSegments(parseChapters(description));
+  const fallback = baseWindows[0] ?? { start: 0, end: DEFAULT_WINDOW_S };
+  let unpairedCursor = 0;
+
+  return refs.codeEntries.map(entry => {
+    if (pairedSet.has(entry.code)) {
+      return { start: 0, end: 0, skip: true };
+    }
+    const orderIdx = unpairedCursor++;
+    const matched = bestMatchingSegment(entry.label, segments);
+    if (matched) return matched;
+    if (segments.length === unpaired.length && segments[orderIdx]) return segments[orderIdx];
+    if (baseWindows.length === unpaired.length && baseWindows[orderIdx]) return baseWindows[orderIdx];
+    return fallback;
+  });
+}
 
 /**
  * Trechos do vídeo onde podem aparecer telas de time.
@@ -358,17 +502,22 @@ interface ScanHit {
   t: number;
 }
 
+const SESSION_GAP_S = 15;
+
 /**
  * Varredura densa da janela: ffmpeg decodifica em sequência amostrando 1
- * frame a cada `SCAN_STEP_S` segundos e o processo é MORTO assim que as abas
- * pedidas aparecem. Pega exibições curtas (3–4s) e não baixa o trecho
- * inteiro quando não precisa.
+ * frame a cada `SCAN_STEP_S` segundos. Quando `collectAll` é falso, o processo
+ * é MORTO assim que as abas pedidas aparecem (pega exibições curtas de 3–4s
+ * sem baixar o trecho inteiro). Quando `collectAll` é true, coleta todas as
+ * aparições para separar múltiplos times dentro de um mesmo capítulo.
  */
-function scanWindow(
+function runWindowScan(
   streamUrl: string,
   window: TeamWindow,
-  needed: TeamTab[] = ['moves', 'stats']
+  options: { needed?: TeamTab[]; collectAll?: boolean } = {}
 ): Promise<ScanHit[]> {
+  const needed = options.needed ?? ['moves', 'stats'];
+  const collectAll = options.collectAll ?? false;
   const duration = window.end - window.start;
   const frameSize = SCAN_W * SCAN_H * 3;
   return new Promise((resolve, reject) => {
@@ -421,13 +570,16 @@ function scanWindow(
         offset += frameSize;
         frameIndex++;
         if (!tab) continue;
-        if (!hits.some(hit => hit.tab === tab)) {
-          hits.push({ tab, t: window.start + (frameIndex - 1) * SCAN_STEP_S + 1 });
-        }
-        if (needed.every(tab => hits.some(hit => hit.tab === tab))) {
-          proc.kill();
-          finish();
-          return;
+        const t = window.start + (frameIndex - 1) * SCAN_STEP_S + 1;
+        if (collectAll) {
+          hits.push({ tab, t });
+        } else {
+          if (!hits.some(hit => hit.tab === tab)) hits.push({ tab, t });
+          if (needed.every(wanted => hits.some(hit => hit.tab === wanted))) {
+            proc.kill();
+            finish();
+            return;
+          }
         }
       }
       pending = offset === 0 ? pending : pending.subarray(offset);
@@ -442,6 +594,32 @@ function scanWindow(
       finish();
     });
   });
+}
+
+function scanWindow(
+  streamUrl: string,
+  window: TeamWindow,
+  needed: TeamTab[] = ['moves', 'stats']
+): Promise<ScanHit[]> {
+  return runWindowScan(streamUrl, window, { needed });
+}
+
+/** Agrupa aparições contínuas num mesmo capítulo em sessões distintas de time. */
+function groupSessions(hits: ScanHit[]): ScanHit[][] {
+  const sorted = [...hits].sort((a, b) => a.t - b.t);
+  const sessions: { lastT: number; tabs: ScanHit[] }[] = [];
+  for (const hit of sorted) {
+    const current = sessions[sessions.length - 1];
+    if (!current || hit.t - current.lastT > SESSION_GAP_S) {
+      sessions.push({ lastT: hit.t, tabs: [hit] });
+    } else {
+      current.lastT = hit.t;
+      if (!current.tabs.some(existing => existing.tab === hit.tab)) {
+        current.tabs.push(hit);
+      }
+    }
+  }
+  return sessions.map(session => session.tabs);
 }
 
 /** Um frame solto em 320x180 (pixels crus) do instante pedido. */
@@ -538,10 +716,11 @@ async function extractFrame(streamUrl: string, at: number, outPath: string): Pro
 /**
  * Descobre e baixa as telas dos times de um vídeo.
  *
- * Devolve um grupo por trecho que mostrou a tela (Moves & More e/ou Stats),
- * na ordem do vídeo. Vídeo normal → 1 grupo; compilação com capítulos por
- * time → 1 grupo por capítulo (para casar com o código de réplica de cada
- * time). Array vazio → nenhuma tela apareceu.
+ * Devolve um grupo por trecho, **na ordem dos trechos**, mesmo quando um
+ * trecho não mostrou a tela (`images` vazio). Assim o índice do grupo sempre
+ * casa com o índice do código de réplica/trecho — inclusive em compilações em
+ * que um capítulo ficou sem print. Array vazio só quando o vídeo não tem
+ * nenhum trecho de time.
  *
  * Lança erro quando o vídeo não pôde ser baixado/varrido (o chamador
  * decide se registra como falha).
@@ -550,22 +729,37 @@ export async function extractTeamFrameGroups(
   videoId: string,
   description: string
 ): Promise<TeamFramePair[]> {
+  return extractTeamFrameGroupsForWindows(videoId, buildTeamWindowsForRefs(description));
+}
+
+/** Mesma extração, mas usando os trechos já persistidos na fila (sem descrição). */
+export async function extractTeamFrameGroupsForWindows(
+  videoId: string,
+  windows: TeamSegment[]
+): Promise<TeamFramePair[]> {
   if (!ffmpegPath) throw new Error('ffmpeg-static não encontrado.');
 
-  const windows = buildTeamWindows(description);
   const multi = windows.length > 1;
-  const tabs: TeamTab[] = ['moves', 'stats'];
-  const fileName = (index: number, tab: TeamTab) =>
-    multi ? `${videoId}-${index + 1}-${tab}.jpg` : `${videoId}-${tab}.jpg`;
+  const tabs = TABS;
+  const fileName = (index: number, tab: TeamTab) => frameFileName(videoId, index, tab, multi);
+  const existingImages = (index: number): string[] =>
+    tabs
+      .filter(tab => existsSync(resolve(FRAMES_DIR, fileName(index, tab))))
+      .map(tab => `/frames/${fileName(index, tab)}`);
 
   // Tudo já extraído num sync anterior → devolve do cache
-  const cached = windows.map((_, i) => ({
-    images: tabs
-      .filter(tab => existsSync(resolve(FRAMES_DIR, fileName(i, tab))))
-      .map(tab => `/frames/${fileName(i, tab)}`),
+  const cached = windows.map((window, i) => ({
+    images: window.skip ? [] : existingImages(i),
   }));
-  if (cached.every(group => group.images.length === tabs.length)) {
-    return cached.map((group, i) => ({ images: group.images, ...(windows[i].label ? { label: windows[i].label } : {}) }));
+  const activeCounts = windows
+    .map((window, i) => ({ window, i }))
+    .filter(({ window }) => !window.skip)
+    .map(({ i }) => cached[i].images.length);
+  if (activeCacheComplete(activeCounts, activeCounts.length)) {
+    return cached.map((group, i) => ({
+      images: group.images,
+      ...(!windows[i].skip && windows[i].label ? { label: windows[i].label } : {}),
+    }));
   }
 
   // As duas URLs vêm em paralelo (yt-dlp ~15s cada, executados juntos)
@@ -632,28 +826,56 @@ export async function extractTeamFrameGroups(
   };
 
   mkdirSync(FRAMES_DIR, { recursive: true });
-  const groups: TeamFramePair[] = [];
 
+  // Agrupa trechos pendentes que apontam para o mesmo intervalo (ex.: 2 times
+  // no mesmo capítulo) para separar sessões em vez de repetir o mesmo print.
+  const hitsByIndex = new Map<number, ScanHit[]>();
+  const pendingByWindow = new Map<string, number[]>();
   for (let i = 0; i < windows.length; i++) {
     const window = windows[i];
-    const images = cached[i].images;
+    if (window.skip || cached[i].images.length === tabs.length) continue;
+    const key = `${window.start}:${window.end}`;
+    const list = pendingByWindow.get(key) ?? [];
+    list.push(i);
+    pendingByWindow.set(key, list);
+  }
 
-    // Trecho já extraído (ex.: sync repetido) → não varre de novo
-    if (images.length === tabs.length) {
-      groups.push({ images, ...(window.label ? { label: window.label } : {}) });
+  for (const indices of pendingByWindow.values()) {
+    const window = windows[indices[0]];
+    if (indices.length === 1) {
+      const idx = indices[0];
+      const missing = tabs.filter(tab => !existsSync(resolve(FRAMES_DIR, fileName(idx, tab))));
+      if (missing.length > 0) {
+        try {
+          hitsByIndex.set(idx, await scanWindowFor(window, missing));
+        } catch {
+          hitsByIndex.set(idx, []);
+        }
+      }
+    } else {
+      try {
+        const allHits = await withFallback(url =>
+          runWindowScan(url, window, { collectAll: true })
+        );
+        const sessions = groupSessions(allHits);
+        indices.forEach((idx, pos) => {
+          hitsByIndex.set(idx, sessions[pos] ?? []);
+        });
+      } catch {
+        // um trecho com problema não derruba o vídeo inteiro
+      }
+    }
+  }
+
+  const groups: TeamFramePair[] = [];
+  for (let i = 0; i < windows.length; i++) {
+    const window = windows[i];
+    if (window.skip) {
+      groups.push({ images: [] });
       continue;
     }
 
-    let hits: ScanHit[] = [];
-    const missing = tabs.filter(tab => !existsSync(resolve(FRAMES_DIR, fileName(i, tab))));
-    if (missing.length > 0) {
-      try {
-        hits = await scanWindowFor(window, missing);
-      } catch {
-        hits = []; // um trecho com problema não derruba o vídeo inteiro
-      }
-    }
-
+    const hits = hitsByIndex.get(i) ?? [];
     for (const tab of tabs) {
       if (existsSync(resolve(FRAMES_DIR, fileName(i, tab)))) continue;
       const hit = hits.find(item => item.tab === tab);
@@ -677,12 +899,10 @@ export async function extractTeamFrameGroups(
       }
     }
 
-    const found = tabs
-      .filter(tab => existsSync(resolve(FRAMES_DIR, fileName(i, tab))))
-      .map(tab => `/frames/${fileName(i, tab)}`);
-    if (found.length > 0) {
-      groups.push({ images: found, ...(window.label ? { label: window.label } : {}) });
-    }
+    const found = existingImages(i);
+    // Sempre devolve a posição do trecho (mesmo sem print) para manter o
+    // alinhamento time ↔ grupo em compilações com capítulo sem tela.
+    groups.push({ images: found, ...(window.label ? { label: window.label } : {}) });
   }
 
   return groups;

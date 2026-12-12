@@ -3,7 +3,7 @@
  * Uso: npx tsx scripts/test-window.ts
  */
 import { rssCoversWindow } from '../lib/youtube';
-import { buildTeamWindows } from '../lib/videoframes';
+import { buildTeamWindows, buildTeamWindowsForRefs } from '../lib/videoframes';
 
 let failed = 0;
 const expect = (label: string, actual: unknown, wanted: unknown) => {
@@ -119,6 +119,56 @@ expect(
   'poucos capítulos sem "team" → janela padrão',
   buildTeamWindows('0:00 Intro\n2:00 Jogo 1'),
   [{ start: 0, end: 240 }]
+);
+
+const mixedVideo = [
+  'Teams:',
+  'Specs Pult: YV6MNB8XNF',
+  'Beat up Pult Terrakion: UJ2HP189U6',
+  'Band Pult: https://pokepast.es/9cf9a249be2ce9b5',
+  'Meganium Latias: https://pokepast.es/1e83660604e31571 (335663PKHB)',
+  'Baxcalibur: GPWRJ7LGFG',
+  'AV Bax Snow: https://pokepast.es/91073bf09cb99fe0',
+  '',
+  '0:00 Intro',
+  '0:29 Dragapult',
+  '4:46 Choice Specs Pult Team',
+  '5:51 Beat up Pult plus Terrakion Team',
+  '6:33 Choice Band Pult Team',
+  '16:08 Sample Meganium Team Ft Latias',
+  '25:00 Baxcalibur',
+  '26:49 Sample Baxcalibur Teams',
+  '30:54 Mudsdale',
+].join('\n');
+
+expect(
+  'vídeo misto → cada código sem paste vai para o capítulo do seu time',
+  buildTeamWindowsForRefs(mixedVideo),
+  [
+    { start: 286, end: 351, label: 'Choice Specs Pult Team' },
+    { start: 351, end: 393, label: 'Beat up Pult plus Terrakion Team' },
+    { start: 1609, end: 1854, label: 'Sample Baxcalibur Teams' },
+  ]
+);
+
+const mixedWithPaired = [
+  'Alpha: https://pokepast.es/1111aaaa',
+  'Beta: Z9X8C7V6B5',
+  'Alpha: A1S2D3F4G5',
+  '',
+  '0:00 Intro',
+  '1:00 Alpha Team',
+  '3:00 Beta Team',
+  '5:00 Outro',
+].join('\n');
+
+expect(
+  'código pareado mantém o índice com skip=true e só varre o time sem paste',
+  buildTeamWindowsForRefs(mixedWithPaired),
+  [
+    { start: 180, end: 300, label: 'Beta Team' },
+    { start: 0, end: 0, skip: true },
+  ]
 );
 
 console.log('─'.repeat(50));

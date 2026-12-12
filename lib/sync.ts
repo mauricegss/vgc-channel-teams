@@ -1,11 +1,15 @@
-import { fetchChannelAllVideos } from './youtube';
+import { fetchChannelAllVideos, fetchInnertubeCreds, fetchVideoDetails } from './youtube';
 import type { FeedVideo } from './youtube';
 import { fetchPokepaste } from './pokepaste';
 import { parsePokepaste } from './showdown';
-import { extractRefs, pairCodesWithPastes } from './extract';
+import { extractRefs, pairCodesWithPastes, unpairedCodeEntries } from './extract';
 import type { ExtractedRefs, PasteRef } from './extract';
 import { resolvePokepasteLinks } from './shortlinks';
-import { extractTeamFrameGroups } from './videoframes';
+import {
+  buildTeamWindowsForRefs,
+  extractTeamFrameGroupsForWindows,
+  hasCachedTeamFramesForWindows,
+} from './videoframes';
 import type { TeamFramePair } from './videoframes';
 import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
 import {
@@ -22,16 +26,19 @@ import {
   saveMeta,
   saveSeenVideos,
 } from './redis';
-import type { Channel, ReceivedTeam, SyncResult } from './types';
+import type { Channel, FrameBacklogItem, ReceivedTeam, SyncResult } from './types';
 
 const MAX_TEAMS = 300;
 const PASTE_FETCH_CONCURRENCY = 6;
 /**
  * Teto de vídeos varridos por sync para achar as telas do time (cada um =
  * 1 chamada yt-dlp + ffmpeg, ~1 min de rede). O restante fica para os
- * próximos syncs.
+ * próximos syncs. Vídeos com prints já em `public/frames` saem do cache sem
+ * rede e NÃO contam para o teto (senão vídeos novos podem ficar de fora).
  */
 const MAX_FRAME_VIDEOS_PER_SYNC = 3;
+/** Máx. de descrições antigas baixadas por sync só para reconstruir a fila. */
+const MAX_FRAME_BACKFILL_PER_SYNC = MAX_FRAME_VIDEOS_PER_SYNC;
 /** Quanto tempo esperar antes de re-varrer um vídeo que não tinha as telas. */
 const FRAME_MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
 
@@ -201,29 +208,13 @@ export async function runSync(): Promise<SyncResult> {
 
     const framesByVideo = new Map<string, TeamFramePair[]>();
     let frameMisses: Record<string, string> = {};
+    /** Fila persistente: vídeos que ainda precisam dos prints. */
+    let frameBacklog: Record<string, FrameBacklogItem> = {};
+    /** Cópia da fila antes das resoluções (para criar cards "só prints"). */
+    let backlogSnapshot: FrameBacklogItem[] = [];
+    /** refs de cada vídeo (para casar código de réplica → prints). */
+    const refsByVideo = new Map<string, ExtractedRefs>();
     {
-      // Vídeos que já têm prints reais extraídos do vídeo não são varridos de novo.
-      // Exceção: compilação com times "inconsistentes" (uns com 2 abas, outros
-      // com só 1) é varrida outra vez — o time incompleto costuma ter uma aba
-      // exibida por poucos segundos que a varredura anterior não pegou.
-      const framesPerVideo = new Map<string, number[]>();
-      for (const team of existingTeams) {
-        if (team.pokepasteId) continue;
-        const images = team.teamImages ?? [];
-        if (images.length > 0 && !images.every(isFrameImage)) continue; // antigas: serão apagadas
-        const counts = framesPerVideo.get(team.videoId) ?? [];
-        counts.push(images.length);
-        framesPerVideo.set(team.videoId, counts);
-      }
-      const alreadyHasFrames = new Set(
-        [...framesPerVideo.entries()]
-          // Só conta como pronto se ALGUM time já tem print e todos os times
-          // do vídeo estão iguais (0 e 0, 2 e 2…). "2 e 1" ou "2 e 0" → revarre.
-          .filter(([, counts]) => counts.some(count => count > 0) && new Set(counts).size === 1)
-          .map(([videoId]) => videoId)
-      );
-
-      // Falhas recentes ficam registradas (não re-varremos por alguns dias)
       const metaNow = await loadMeta();
       const nowMs = Date.now();
       frameMisses = Object.fromEntries(
@@ -231,32 +222,191 @@ export async function runSync(): Promise<SyncResult> {
           ([, at]) => nowMs - Date.parse(at) < FRAME_MISS_RETRY_MS
         )
       );
+      frameBacklog = { ...(metaNow.frameBacklog ?? {}) };
 
-      const needFrames = perVideo.filter(
-        item =>
-          item.refs.pastes.length === 0 &&
-          (item.refs.codes.length > 0 || item.refs.tweets.length > 0) &&
-          !alreadyHasFrames.has(item.video.videoId) &&
-          !videosWithExistingPaste.has(item.video.videoId) &&
-          !frameMisses[item.video.videoId]
-      );
+      const teamsByVideo = new Map<string, ReceivedTeam[]>();
+      for (const team of existingTeams) {
+        const list = teamsByVideo.get(team.videoId) ?? [];
+        list.push(team);
+        teamsByVideo.set(team.videoId, list);
+      }
+      const monitoredChannelIds = new Set(channels.map(channel => channel.id));
+      const perVideoIds = new Set(perVideo.map(item => item.video.videoId));
+      const needsVideoFrames = (refs: ExtractedRefs, videoId: string): boolean =>
+        unpairedCodeEntries(refs).length > 0 ||
+        (refs.pastes.length === 0 &&
+          refs.codes.length === 0 &&
+          refs.tweets.length > 0 &&
+          !videosWithExistingPaste.has(videoId));
 
-      for (const item of needFrames.slice(0, MAX_FRAME_VIDEOS_PER_SYNC)) {
-        const videoId = item.video.videoId;
+      // 1) Alimenta/atualiza a fila com o que este sync viu (descrição fresca).
+      for (const { video, channel, refs } of perVideo) {
+        const videoId = video.videoId;
+        if (!needsVideoFrames(refs, videoId)) {
+          delete frameBacklog[videoId];
+          delete frameMisses[videoId];
+          continue;
+        }
+        const windows = buildTeamWindowsForRefs(video.description, refs);
+        if (windows.length === 0) {
+          delete frameBacklog[videoId];
+          delete frameMisses[videoId];
+          continue;
+        }
+        frameBacklog[videoId] = {
+          videoId,
+          channelId: channel.id,
+          channelName: channel.name,
+          videoTitle: video.title,
+          videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
+          thumbnailUrl: video.thumbnailUrl,
+          publishedAt: video.publishedAt,
+          windows: windows.map(window => ({
+            start: window.start,
+            end: window.end,
+            ...(window.label ? { label: window.label } : {}),
+            ...(window.skip ? { skip: true } : {}),
+          })),
+          refs,
+        };
+      }
+
+      // 2) Limpa a fila do que saiu do escopo ou já está resolvido.
+      for (const [videoId, item] of Object.entries(frameBacklog)) {
+        const codeOrImageTeams = (teamsByVideo.get(videoId) ?? []).filter(
+          team => !team.pokepasteId
+        );
+        const expectedTargets = unpairedCodeEntries(item.refs).length;
+        const counts = codeOrImageTeams.map(team => team.teamImages?.length ?? 0);
+        // Resolvido = todos os alvos sem paste existem, algum tem print e todos
+        // estão iguais (1 e 1, 2 e 2…).
+        const resolved =
+          codeOrImageTeams.length >= expectedTargets &&
+          counts.some(count => count > 0) &&
+          new Set(counts).size === 1;
+        const noCardAnymore =
+          codeOrImageTeams.length === 0 &&
+          item.refs.codes.length > 0 &&
+          item.refs.tweets.length === 0 &&
+          !perVideoIds.has(videoId);
+
+        if (
+          !monitoredChannelIds.has(item.channelId) ||
+          !isWithinFeedWindow(item.publishedAt) ||
+          !needsVideoFrames(item.refs, videoId) ||
+          resolved ||
+          noCardAnymore
+        ) {
+          delete frameBacklog[videoId];
+          delete frameMisses[videoId];
+        }
+      }
+
+      // 3) Backfill: card sem prints que já saiu do RSS e ainda não está na
+      // fila (migração de versões anteriores). Busca a descrição uma única vez.
+      const pendingOldVideos = new Map<string, ReceivedTeam[]>();
+      for (const team of existingTeams) {
+        if (team.pokepasteId) continue;
+        if (perVideoIds.has(team.videoId) || frameBacklog[team.videoId]) continue;
+        if (!monitoredChannelIds.has(team.channelId)) continue;
+        if (!isWithinFeedWindow(team.publishedAt)) continue;
+        if (frameMisses[team.videoId]) continue;
+        const list = pendingOldVideos.get(team.videoId) ?? [];
+        list.push(team);
+        pendingOldVideos.set(team.videoId, list);
+      }
+      if (pendingOldVideos.size > 0) {
+        let backfilled = 0;
+        let creds: Awaited<ReturnType<typeof fetchInnertubeCreds>> | null = null;
+        for (const [videoId, teams] of pendingOldVideos) {
+          if (backfilled >= MAX_FRAME_BACKFILL_PER_SYNC) break;
+          const counts = teams.map(team => team.teamImages?.length ?? 0);
+          if (counts.some(count => count > 0) && new Set(counts).size === 1) continue;
+          backfilled++;
+          try {
+            creds ??= await fetchInnertubeCreds();
+            const video = await fetchVideoDetails(videoId, creds);
+            if (!video) {
+              frameMisses[videoId] = new Date().toISOString();
+              continue;
+            }
+            const refs = extractRefs(video.description);
+            if (!needsVideoFrames(refs, videoId)) {
+              continue;
+            }
+            const channel = channels.find(item => item.id === teams[0].channelId);
+            if (!channel) continue;
+            const windows = buildTeamWindowsForRefs(video.description, refs);
+            if (windows.length === 0) continue;
+            frameBacklog[videoId] = {
+              videoId,
+              channelId: channel.id,
+              channelName: channel.name,
+              videoTitle: video.title,
+              videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
+              thumbnailUrl: video.thumbnailUrl,
+              publishedAt: video.publishedAt,
+              windows: windows.map(window => ({
+                start: window.start,
+                end: window.end,
+                ...(window.label ? { label: window.label } : {}),
+                ...(window.skip ? { skip: true } : {}),
+              })),
+              refs,
+            };
+          } catch {
+            frameMisses[videoId] = new Date().toISOString();
+          }
+        }
+      }
+
+      // refs de todos os vídeos da fila + os vistos agora, para o índice do
+      // código de réplica → trecho valer também fora do RSS.
+      for (const item of Object.values(frameBacklog)) refsByVideo.set(item.videoId, item.refs);
+      for (const item of perVideo) refsByVideo.set(item.video.videoId, item.refs);
+
+      backlogSnapshot = Object.values(frameBacklog);
+
+      // 4) Processa a fila do mais antigo para o mais novo: vídeos novos entram
+      // atrás, mas nenhum fica eternamente esperando. Prints já em disco saem
+      // do cache sem gastar rede/cota.
+      const queue = backlogSnapshot
+        .filter(item => !frameMisses[item.videoId])
+        .sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt));
+
+      let scansStarted = 0;
+      for (const item of queue) {
+        const videoId = item.videoId;
+        const cached = hasCachedTeamFramesForWindows(videoId, item.windows);
+        if (!cached && scansStarted >= MAX_FRAME_VIDEOS_PER_SYNC) continue;
+        if (!cached) scansStarted++;
+
         try {
-          const pairs = await extractTeamFrameGroups(videoId, item.video.description);
-          if (pairs.length > 0) framesByVideo.set(videoId, pairs);
-          else frameMisses[videoId] = new Date().toISOString();
+          const pairs = await extractTeamFrameGroupsForWindows(videoId, item.windows);
+          if (pairs.some(pair => pair.images.length > 0)) {
+            framesByVideo.set(videoId, pairs);
+          }
 
-          // Revarredura de compilação incompleta: se mesmo assim algum time
-          // continuou com menos prints que os irmãos, espera alguns dias antes
-          // de tentar de novo (evita varrer o vídeo em todo sync).
-          const known = framesPerVideo.get(videoId);
-          if (
-            known &&
-            new Set(known).size > 1 &&
-            pairs.some(pair => pair.images.length < 2)
-          ) {
+          // Só sai da fila quando TODOS os times sem paste do vídeo têm print e
+          // estão consistentes (1 e 1, 2 e 2…). Compilação "2 e 1" continua na fila.
+          const codeOrImageTeams = (teamsByVideo.get(videoId) ?? []).filter(
+            team => !team.pokepasteId
+          );
+          const expected = codeOrImageTeams.map(team => {
+            const index = team.rentalCode
+              ? Math.max(0, item.refs.codes.indexOf(team.rentalCode))
+              : 0;
+            return framesForIndex(pairs, index)?.length ?? (team.teamImages?.length ?? 0);
+          });
+          const resolved =
+            pairs.some(pair => pair.images.length > 0) &&
+            (codeOrImageTeams.length === 0 ||
+              (expected.some(count => count > 0) && new Set(expected).size === 1));
+
+          if (resolved) {
+            delete frameBacklog[videoId];
+            delete frameMisses[videoId];
+          } else {
             frameMisses[videoId] = new Date().toISOString();
           }
         } catch (error) {
@@ -267,9 +417,6 @@ export async function runSync(): Promise<SyncResult> {
         }
       }
     }
-
-    /** refs de cada vídeo (para casar código de réplica → prints). */
-    const refsByVideo = new Map(perVideo.map(item => [item.video.videoId, item.refs]));
 
     // --- Fase 2b: montar candidatos novos ---
     const candidates: Candidate[] = [];
@@ -285,9 +432,12 @@ export async function runSync(): Promise<SyncResult> {
         continue;
       }
 
+      const pairedCodes = pairCodesWithPastes(refs.pastes, refs.codeEntries);
+      const pairedCodeSet = new Set(
+        pairedCodes.filter((code): code is string => Boolean(code))
+      );
+
       if (refs.pastes.length > 0) {
-        // Pareamento genérico: código da mesma linha do paste + órfãos na ordem
-        const pairedCodes = pairCodesWithPastes(refs.pastes, refs.codes);
         refs.pastes.forEach((paste, i) => {
           const code = pairedCodes[i];
           if (seenPastes.has(paste.id)) {
@@ -306,25 +456,30 @@ export async function runSync(): Promise<SyncResult> {
             index: i,
           });
         });
-      } else if (refs.codes.length > 0 && !videosWithExistingPaste.has(video.videoId)) {
-        // Vídeo só com código de rental, sem PokéPaste
-        // (pulado quando o vídeo já tem time completo com PokéPaste)
+      }
+
+      // Códigos que NÃO pertencem a nenhum PokéPaste → times que usam prints do
+      // vídeo (inclusive em descrições mistas que combinam pastes e códigos).
+      if (refs.codeEntries.length > 0) {
         const pairs = framesByVideo.get(video.videoId);
-        refs.codes.forEach((code, i) => {
-          const id = `${video.videoId}#code${code}`;
+        refs.codeEntries.forEach((entry, i) => {
+          if (pairedCodeSet.has(entry.code)) return;
+          const id = `${video.videoId}#code${entry.code}`;
           if (seenIds.has(id)) return;
           seenIds.add(id);
           const images = framesForIndex(pairs, i);
           candidates.push({
             video,
             channel,
-            code,
+            code: entry.code,
             ...(images ? { images } : {}),
             ...(refs.creatorUrl ? { creatorUrl: refs.creatorUrl } : {}),
             index: i,
           });
         });
-      } else if (
+      }
+
+      if (
         refs.pastes.length === 0 &&
         refs.codes.length === 0 &&
         refs.tweets.length > 0 &&
@@ -347,6 +502,34 @@ export async function runSync(): Promise<SyncResult> {
       }
     }
 
+    // Vídeos "só tweet" que saíram do RSS: se os prints apareceram agora,
+    // o card é criado mesmo sem a descrição estar no feed desta sincronização.
+    for (const item of backlogSnapshot) {
+      if (item.refs.pastes.length > 0 || item.refs.codes.length > 0) continue;
+      if (item.refs.tweets.length === 0) continue;
+      if (videosWithExistingPaste.has(item.videoId)) continue;
+      const images = framesForIndex(framesByVideo.get(item.videoId), 0);
+      if (!images) continue;
+      const id = `${item.videoId}#images`;
+      if (seenIds.has(id)) continue;
+      const channel = channels.find(candidate => candidate.id === item.channelId);
+      if (!channel) continue;
+      seenIds.add(id);
+      candidates.push({
+        video: {
+          videoId: item.videoId,
+          title: item.videoTitle,
+          description: '',
+          publishedAt: item.publishedAt,
+          thumbnailUrl: item.thumbnailUrl,
+        },
+        channel,
+        images,
+        ...(item.refs.creatorUrl ? { creatorUrl: item.refs.creatorUrl } : {}),
+        index: 0,
+      });
+    }
+
     // --- Fase 3: baixar os PokéPastes novos (em lotes) ---
     const fetched: { candidate: Candidate; paste: { paste: string; author: string } | null }[] = [];
     for (let i = 0; i < candidates.length; i += PASTE_FETCH_CONCURRENCY) {
@@ -362,7 +545,6 @@ export async function runSync(): Promise<SyncResult> {
 
     // --- Fase 4: montar as entradas ---
     const newEntries: ReceivedTeam[] = [];
-    const videosWithPaste = new Set<string>();
 
     for (const { candidate, paste } of fetched) {
       const { video, channel, code, paste: pasteRef, creatorUrl, images } = candidate;
@@ -370,7 +552,6 @@ export async function runSync(): Promise<SyncResult> {
         images && images.length > 0 ? { teamImages: images } : {};
 
       if (pasteRef) {
-        videosWithPaste.add(video.videoId);
         if (!paste) {
           errors.push(`PokéPaste indisponível: ${pasteRef.url}`);
           continue;
@@ -432,13 +613,30 @@ export async function runSync(): Promise<SyncResult> {
       }
     }
 
-    // Vídeos que já têm time completo (com PokéPaste) — entradas antigas
-    // "só código" desses vídeos são removidas (evita duplicata)
-    for (const team of [...existingTeams, ...newEntries]) {
-      if (team.pokepasteId) videosWithPaste.add(team.videoId);
+    // Enriquece times existentes com códigos descobertos em syncs futuros
+    // (ex.: o código na mesma linha do paste só foi pareado agora)
+    if (enrichCodes.size > 0) {
+      for (const team of existingTeams) {
+        if (!team.pokepasteId || team.rentalCode) continue;
+        const code = enrichCodes.get(team.pokepasteId);
+        if (code) team.rentalCode = code;
+      }
     }
+
+    // Vídeos que já têm time completo (com PokéPaste) — entradas antigas
+    // "só código" que representam o MESMO time (mesmo código) são removidas.
+    // Em descrições mistas (pastes + times só-código diferentes), os códigos
+    // distintos são preservados.
+    const pasteTeamCodes = new Set(
+      [...existingTeams, ...newEntries]
+        .filter(team => team.pokepasteId && team.rentalCode)
+        .map(team => `${team.videoId}#${team.rentalCode}`)
+    );
     let teams = existingTeams.filter(
-      team => !(videosWithPaste.has(team.videoId) && !team.pokepasteId)
+      team =>
+        team.pokepasteId ||
+        !team.rentalCode ||
+        !pasteTeamCodes.has(`${team.videoId}#${team.rentalCode}`)
     );
     teams = [...teams, ...newEntries];
 
@@ -449,16 +647,6 @@ export async function runSync(): Promise<SyncResult> {
     // lista agora para não ressuscitar times de canal que já saiu do monitor
     const monitoredIds = new Set((await loadChannels()).map(channel => channel.id));
     teams = teams.filter(team => monitoredIds.has(team.channelId));
-
-    // Enriquece times existentes com códigos descobertos em syncs futuros
-    // (ex.: o código na mesma linha do paste só foi pareado agora)
-    if (enrichCodes.size > 0) {
-      for (const team of teams) {
-        if (!team.pokepasteId || team.rentalCode) continue;
-        const code = enrichCodes.get(team.pokepasteId);
-        if (code) team.rentalCode = code;
-      }
-    }
 
     // Enriquece times existentes sem PokéPaste com os prints reais do vídeo
     // descobertos agora (ex.: entradas antigas "só código" ganham as 2 abas).
@@ -528,7 +716,13 @@ export async function runSync(): Promise<SyncResult> {
     meta.lastSyncAt = now;
     meta.lastSyncResult = { added: newEntries.length, total: teams.length, errors: errors.slice(0, 20) };
     meta.frameScanMisses = frameMisses;
+    meta.frameBacklog = frameBacklog;
     await saveMeta(meta);
+
+    const pendingFrames = Object.keys(frameBacklog).length;
+    if (pendingFrames > 0) {
+      console.log(`🎞️  ${pendingFrames} vídeo(s) aguardando prints na fila dos próximos syncs.`);
+    }
 
     return { added: newEntries.length, total: teams.length, errors };
   } finally {
