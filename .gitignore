@@ -7,3 +7,7 @@ dist
 .local-store.json
 *.local
 *.tsbuildinfo
+# binários locais (yt-dlp.exe, frames extraídos do vídeo)
+scripts/bin/
+.frames/
+public/frames/

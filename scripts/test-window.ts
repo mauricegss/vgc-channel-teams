@@ -3,6 +3,7 @@
  * Uso: npx tsx scripts/test-window.ts
  */
 import { rssCoversWindow } from '../lib/youtube';
+import { buildTeamWindows } from '../lib/videoframes';
 
 let failed = 0;
 const expect = (label: string, actual: unknown, wanted: unknown) => {
@@ -78,6 +79,46 @@ expect(
   'todas inválidas → não pula',
   rssCoversWindow([{ publishedAt: 'x' }, { publishedAt: 'y' }], SINCE),
   false
+);
+
+// --- Trechos de time (lib/videoframes.ts) ---
+const chapterVideo = [
+  '0:00 Team Breakdown',
+  '3:09 Game 1 Vs Mega Charizard Y',
+  '7:17 Game 2 Vs Mega Froslass',
+].join('\n');
+expect(
+  'capítulo "Team Breakdown" → 1 trecho que termina no próximo capítulo',
+  buildTeamWindows(chapterVideo),
+  [{ start: 0, end: 189, label: 'Team Breakdown' }]
+);
+
+const compilation = [
+  '0:00 Introduction',
+  '1:07 Mega Heatran',
+  '4:13 Mega Tatsugiri',
+  '8:52 Mega Baxcalibur',
+].join('\n');
+expect(
+  'compilação → 1 trecho por capítulo (introdução ignorada)',
+  buildTeamWindows(compilation),
+  [
+    { start: 67, end: 253, label: 'Mega Heatran' },
+    { start: 253, end: 532, label: 'Mega Tatsugiri' },
+    { start: 532, end: 772, label: 'Mega Baxcalibur' },
+  ]
+);
+
+expect(
+  'sem capítulos → começo do vídeo (240s)',
+  buildTeamWindows('descrição qualquer sem timestamps'),
+  [{ start: 0, end: 240 }]
+);
+
+expect(
+  'poucos capítulos sem "team" → janela padrão',
+  buildTeamWindows('0:00 Intro\n2:00 Jogo 1'),
+  [{ start: 0, end: 240 }]
 );
 
 console.log('─'.repeat(50));

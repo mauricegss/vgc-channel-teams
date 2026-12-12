@@ -21,7 +21,14 @@ const cases: [name: string, expected: string][] = [
   ['Gholdengo', 'gholdengo.png'],
   ['Ogerpon-Hearthflame', 'ogerpon-hearthflame.png'],
   ['Ninetales-Alola', 'ninetales-alola.png'],
+  // Tatsugiri: tatsugiri-curly.png é 404 no Limitless → volta pro arquivo base
+  ['Tatsugiri-Curly', 'tatsugiri.png'],
+  ['Tatsugiri', 'tatsugiri.png'],
+  ['Tatsugiri-Stretchy', 'tatsugiri-stretchy.png'],
   ['Tatsugiri-Droopy', 'tatsugiri-droopy.png'],
+  // Mega-Z (Pokémon Champions) → espécie base, igual aos outros megas
+  ['Absol-Mega-Z', 'absol.png'],
+  ['Garchomp-Mega-Z', 'garchomp.png'],
   ['Raichu', 'raichu.png'],
 ];
 

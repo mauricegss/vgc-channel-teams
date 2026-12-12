@@ -1,12 +1,21 @@
 import type { ApiRequest, ApiResponse } from '../lib/http';
-import { loadChannels, loadMeta, saveChannels } from '../lib/redis';
+import {
+  loadChannels,
+  loadMeta,
+  loadSeenVideos,
+  loadTeams,
+  saveChannels,
+  saveSeenVideos,
+  saveTeams,
+} from '../lib/redis';
 import { resolveChannel } from '../lib/youtube';
 import type { Channel } from '../lib/types';
 
 /**
  * GET    → lista canais + metadados da última sincronização
  * POST   → adiciona um canal (aceita URL completa, /channel/UC... ou @handle)
- * DELETE → remove um canal (?id=UC...)
+ * DELETE → remove um canal (?id=UC...) e os vídeos/times vindos dele
+ *          (os favoritos do usuário são mantidos)
  */
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
@@ -52,7 +61,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
       const channels = (await loadChannels()).filter(channel => channel.id !== id);
       await saveChannels(channels);
-      return res.status(200).json({ channels });
+
+      // Apaga também os vídeos/times extraídos deste canal
+      const teams = await loadTeams();
+      const removed = teams.filter(team => team.channelId === id);
+      if (removed.length > 0) {
+        await saveTeams(teams.filter(team => team.channelId !== id));
+
+        // Libera os ids desses vídeos para que, se o canal voltar,
+        // as descrições sejam processadas de novo do zero
+        const removedVideoIds = new Set(removed.map(team => team.videoId));
+        const seen = await loadSeenVideos();
+        const keptSeen = seen.filter(videoId => !removedVideoIds.has(videoId));
+        if (keptSeen.length !== seen.length) await saveSeenVideos(keptSeen);
+      }
+
+      return res.status(200).json({ channels, removedTeams: removed.length });
     }
 
     return res.status(405).json({ error: 'Method not allowed' });

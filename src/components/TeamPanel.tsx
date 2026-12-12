@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import type { ReceivedTeam } from '../types';
 import TeamCard from './TeamCard';
+import VideoGroupCard from './VideoGroupCard';
 
 interface TeamPanelProps {
   variant: 'feed' | 'favorites';
@@ -19,6 +21,22 @@ const TeamPanel = ({
   onToggleFavorite,
 }: TeamPanelProps) => {
   const isFeed = variant === 'feed';
+
+  /**
+   * Agrupa os times por vídeo: quando um vídeo tem mais de um time, a thumb e
+   * o título aparecem uma vez só (bloco do vídeo) e cada time vira um bloco
+   * clicável embaixo, em vez de repetir o vídeo em vários cards.
+   */
+  const groups = useMemo(() => {
+    const byVideo = new Map<string, ReceivedTeam[]>();
+    for (const team of teams) {
+      const key = team.videoId || team.id;
+      const list = byVideo.get(key);
+      if (list) list.push(team);
+      else byVideo.set(key, [team]);
+    }
+    return [...byVideo.values()];
+  }, [teams]);
 
   return (
     <aside className="w-[400px] shrink-0 border-r border-slate-800/60 bg-slate-950/40 flex flex-col last:border-r-0 first:border-r">
@@ -61,15 +79,25 @@ const TeamPanel = ({
           </div>
         )}
 
-        {teams.map(team => (
-          <TeamCard
-            key={team.id}
-            team={team}
-            isFavorite={favoriteIds.has(team.id)}
-            onSelect={onSelect}
-            onToggleFavorite={onToggleFavorite}
-          />
-        ))}
+        {groups.map(group =>
+          group.length === 1 ? (
+            <TeamCard
+              key={group[0].id}
+              team={group[0]}
+              isFavorite={favoriteIds.has(group[0].id)}
+              onSelect={onSelect}
+              onToggleFavorite={onToggleFavorite}
+            />
+          ) : (
+            <VideoGroupCard
+              key={group[0].videoId || group[0].id}
+              teams={group}
+              favoriteIds={favoriteIds}
+              onSelect={onSelect}
+              onToggleFavorite={onToggleFavorite}
+            />
+          )
+        )}
       </div>
     </aside>
   );

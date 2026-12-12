@@ -140,7 +140,7 @@ function parseInnertubeCreds(html: string): Partial<InnertubeCreds> {
 let cachedCreds: InnertubeCreds | null = null;
 
 /** Busca as credenciais numa página do YouTube (cache por processo). */
-async function fetchInnertubeCreds(): Promise<InnertubeCreds> {
+export async function fetchInnertubeCreds(): Promise<InnertubeCreds> {
   if (cachedCreds) return cachedCreds;
   const html = await fetchText('https://www.youtube.com/');
   const parsed = parseInnertubeCreds(html);
@@ -315,7 +315,7 @@ function estimateRelativeDate(relative: string): number | null {
   return null;
 }
 
-async function postJson(url: string, body: unknown): Promise<unknown> {
+export async function postJson(url: string, body: unknown): Promise<unknown> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { ...HEADERS, 'Content-Type': 'application/json' },

@@ -14,7 +14,10 @@ export interface ExtractedRefs {
   codes: string[];
   /** Links encurtados (t.co, bit.ly…) que podem esconder um PokéPaste. */
   shortLinks: string[];
-  /** Tweets com possível foto do time (folha do HOME com ataques/spreads). */
+  /**
+   * Links de tweet do time (`x.com/.../status/...`) — usados só como SINAL de
+   * que o vídeo tem time mesmo sem PokéPaste (os prints são extraídos do vídeo).
+   */
   tweets: string[];
   creatorUrl?: string;
 }

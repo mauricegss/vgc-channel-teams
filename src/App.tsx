@@ -6,6 +6,27 @@ import TeamDetailModal from './components/TeamDetailModal';
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutos
 
+/**
+ * Lê a resposta da API. Com a API fora do ar o proxy do Vite devolve um
+ * 502 com corpo vazio e o `Response.json()` estoura com um erro técnico
+ * ("Unexpected end of JSON input") — aqui vira uma mensagem acionável.
+ */
+async function readJson<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  if (!text) {
+    throw new Error(
+      `A API não respondeu (HTTP ${res.status}). Rode \`npm run dev\` — ela sobe na porta 3001 junto com o site.`
+    );
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(
+      `Resposta inválida da API (HTTP ${res.status}). Confira se \`npm run dev\` está rodando.`
+    );
+  }
+}
+
 function App() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [teams, setTeams] = useState<ReceivedTeam[]>([]);
@@ -29,16 +50,15 @@ function App() {
         fetch('/api/teams'),
         fetch('/api/favorites'),
       ]);
-      const channelsData = await channelsRes.json() as {
+      const channelsData = await readJson<{
         channels?: Channel[];
         meta?: SyncMeta;
         error?: string;
-      };
-      const teamsData = await teamsRes.json() as { teams?: ReceivedTeam[]; error?: string };
-      const favoritesData = await favoritesRes.json() as {
-        favorites?: ReceivedTeam[];
-        error?: string;
-      };
+      }>(channelsRes);
+      const teamsData = await readJson<{ teams?: ReceivedTeam[]; error?: string }>(teamsRes);
+      const favoritesData = await readJson<{ favorites?: ReceivedTeam[]; error?: string }>(
+        favoritesRes
+      );
 
       if (!channelsRes.ok) throw new Error(channelsData.error ?? 'Falha ao carregar os canais.');
       if (!teamsRes.ok) throw new Error(teamsData.error ?? 'Falha ao carregar os times.');
@@ -50,7 +70,13 @@ function App() {
       setFavorites(favoritesData.favorites ?? []);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro desconhecido ao carregar os dados.');
+      setError(
+        e instanceof TypeError
+          ? 'Não consegui acessar o servidor. Confira se `npm run dev` está rodando.'
+          : e instanceof Error
+            ? e.message
+            : 'Erro desconhecido ao carregar os dados.'
+      );
     } finally {
       setLoading(false);
     }
@@ -68,12 +94,12 @@ function App() {
     setNotice(null);
     try {
       const res = await fetch('/api/sync', { method: 'POST' });
-      const data = await res.json() as {
+      const data = await readJson<{
         added?: number;
         total?: number;
         locked?: boolean;
         error?: string;
-      };
+      }>(res);
       if (!res.ok && !data.locked) throw new Error(data.error ?? 'Falha na sincronização.');
       setNotice(
         data.locked
@@ -98,7 +124,11 @@ function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ input }),
         });
-        const data = await res.json() as { channels?: Channel[]; alreadyExists?: boolean; error?: string };
+        const data = await readJson<{
+          channels?: Channel[];
+          alreadyExists?: boolean;
+          error?: string;
+        }>(res);
         if (!res.ok) throw new Error(data.error ?? 'Falha ao adicionar o canal.');
         setChannels(data.channels ?? []);
         if (data.alreadyExists) {
@@ -119,14 +149,24 @@ function App() {
     setNotice(null);
     try {
       const res = await fetch(`/api/channels?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      const data = await res.json() as { channels?: Channel[]; error?: string };
+      const data = await readJson<{
+        channels?: Channel[];
+        removedTeams?: number;
+        error?: string;
+      }>(res);
       if (!res.ok) throw new Error(data.error ?? 'Falha ao remover o canal.');
       setChannels(data.channels ?? []);
-      setNotice('Canal removido. Os times já recebidos continuam no feed.');
+      const removed = data.removedTeams ?? 0;
+      setNotice(
+        removed > 0
+          ? `Canal removido — ${removed} time(s) dele saíram do feed (favoritos mantidos).`
+          : 'Canal removido.'
+      );
+      await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro ao remover o canal.');
     }
-  }, []);
+  }, [refresh]);
 
   const toggleFavorite = useCallback(
     async (team: ReceivedTeam) => {
@@ -140,7 +180,7 @@ function App() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ team }),
             });
-        const data = await res.json() as { favorites?: ReceivedTeam[]; error?: string };
+        const data = await readJson<{ favorites?: ReceivedTeam[]; error?: string }>(res);
         if (!res.ok) throw new Error(data.error ?? 'Falha ao atualizar os favoritos.');
         setFavorites(data.favorites ?? []);
       } catch (e) {
@@ -149,12 +189,6 @@ function App() {
     },
     [favoriteIds]
   );
-
-  const handleTeamUpdated = useCallback((updated: ReceivedTeam) => {
-    setTeams(prev => prev.map(item => (item.id === updated.id ? updated : item)));
-    setFavorites(prev => prev.map(item => (item.id === updated.id ? updated : item)));
-    setViewingTeam(updated);
-  }, []);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -248,7 +282,6 @@ function App() {
           isFavorite={favoriteIds.has(viewingTeam.id)}
           onClose={() => setViewingTeam(null)}
           onToggleFavorite={toggleFavorite}
-          onUpdate={handleTeamUpdated}
         />
       )}
     </div>

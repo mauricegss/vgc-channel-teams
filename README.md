@@ -39,7 +39,7 @@ lib/
   youtube.ts     ← resolve @handle → channel ID, RSS, aba "Vídeos" e API innertube
   extract.ts     ← encontra PokéPastes, tweets, links encurtados e códigos de réplica
   shortlinks.ts  ← segue t.co/bit.ly etc. procurando um PokéPaste no destino
-  tweets.ts      ← lê as imagens (prints) de um tweet sem login
+  videoframes.ts ← acha as telas do time no vídeo (yt-dlp + ffmpeg) e extrai os prints
   pokepaste.ts   ← busca pokepast.es/{id}/json
   showdown.ts    ← parseia o texto Showdown em Pokemon[] (com apelidos: "MALKHUT (Froslass)")
   sync.ts        ← orquestra a sincronização (idempotente, com lock)
@@ -49,17 +49,18 @@ api/
   teams.ts       ← GET times do feed
   favorites.ts   ← GET/POST/DELETE favoritos
   sync.ts        ← GET (cron do Vercel) / POST (botão manual)
-  paste.ts       ← POST: gerar time com IA (Gemini) ou importar PokéPaste colado
 src/
   App.tsx        ← layout: [Feed | Canais | Favoritos]
   components/    ← TeamPanel, TeamCard, TeamDetailModal, PokemonCard, ChannelManager, PokemonIcon
 scripts/
   local-server.ts   ← servidor de API local (npm run dev:api)
   dry-run.ts        ← testa a pipeline sem subir nada (npm run dry-run)
+  desc.ts           ← imprime título/descrição de um vídeo (debug de capítulos)
   test-nicknames.ts ← testa o parser de apelidos/espécies (npx tsx scripts/test-nicknames.ts)
   test-extract.ts   ← testa extração (paste + código + tweet + t.co)
   test-icons.ts     ← testa o mapeamento de ícones (megas → espécie base)
   test-window.ts    ← testa a saída antecipada da busca profunda
+  test-videoframes.ts ← testa a extração dos prints (1 ou vários times) de um vídeo real
 ```
 
 ## 🗓 Janela de datas do feed (`lib/config.ts`)
@@ -103,26 +104,50 @@ export const DEEP_FETCH_CONFIG = {
 > A primeira sincronização de um canal com muitos vídeos demora alguns segundos a mais
 > (depois é incremental).
 
-## 🖼️ Vídeo sem PokéPaste? Prints, IA e colar à mão
+## 🖼️ Vídeo sem PokéPaste? Prints das 2 abas, direto do vídeo
 
-Nem todo vídeo tem PokéPaste na descrição — alguns criadores mostram o time **só no vídeo**
-ou num **tweet**. Para esses casos o app tem três camadas (todas testadas com dados reais):
+Nem todo vídeo tem PokéPaste na descrição. Nesses casos, o app **acha as telas do time no
+próprio vídeo** e guarda os 2 prints — 100% grátis, sem API paga e sem cota.
 
-1. **Prints automáticos e grátis** — se a descrição linka um tweet
-   (`x.com/…/status/…`), o app baixa a página do tweet (sem login, sem API do X) e guarda
-   as imagens anexadas: a folha do HOME com **ataques** e a folha com **spreads** aparecem
-   na galeria do card. Sem tweet? Usa os **frames da thumbnail** do vídeo como fallback.
-   O card ganha o selo `🖼️ n` e o texto "prints do time".
-2. **Gerar PokéPaste com IA (100% gratuito)** — botão **“🤖 Gerar time com IA grátis”**
-   no modal manda os prints para o **Gemini free tier** e devolve o texto Showdown, que é
-   parseado e salvo no time (selo `🤖 gerado por IA`). Exige a env `GEMINI_API_KEY`
-   (chave grátis em <https://aistudio.google.com/apikey>); sem a chave, o botão explica
-   como configurar. Use `GEMINI_MODEL` para trocar o modelo (padrão `gemini-2.5-flash`).
-3. **Colar à mão** — textarea com **parse ao vivo** (badge `n/6`), botão *Importar*,
-   copiar e restaurar — funciona para qualquer time, sem chave nenhuma (selo `✍️ colado por você`).
+A tela é a **“Replicate This Battle Team?”** (Pokémon Scarlet/Violet), que tem **2 abas**:
+
+```
+[ Moves & More ] [ Stats ]     ← a aba ATIVA fica verde
+```
+
+Como funciona (`lib/videoframes.ts`):
+
+1. **yt-dlp** (binário em `scripts/bin/`) pega a URL do stream do vídeo;
+2. a descrição é lida para achar os **trechos de time**:
+   - vídeo normal → capítulo “Team Breakdown / Replica” (ex.: `0:00 Team Breakdown` até
+     o próximo capítulo); sem capítulos, os primeiros 240s;
+   - **compilação com vários times** (ex.: “10 Teams You NEED to Try”, com um capítulo
+     por time) → cada capítulo vira um trecho, na ordem do vídeo;
+3. cada trecho é varrido atrás da **pílula verde da aba ativa**: o app exige o formato de
+   aba (largura/altura de barra) e confere de que lado está a aba inativa — verde à
+   esquerda = **Moves & More**; à direita = **Stats**. Fundo verde/lime de gameplay não
+   passa (o verde da aba é mais saturado: G bem acima de R e de B);
+4. 1 frame em **alta resolução** (720p) por aba encontrada é salvo em
+   `public/frames/<videoId>-moves.jpg` / `-stats.jpg` e o time fica com os 2 prints.
+   Em compilação os arquivos ganham o número do time: `<videoId>-1-moves.jpg`,
+   `<videoId>-1-stats.jpg`, `<videoId>-2-moves.jpg`…
+
+O card ganha o selo `🖼️ 2` e o modal mostra **Moves & More** e **Stats** lado a lado
+(com link para abrir em tamanho cheio). Se o vídeo mostrar só uma das abas, o time fica
+com 1 print. Se nenhuma aparecer, o time fica só com o código de réplica.
+
+**Vídeo com vários times:** cada código de réplica recebe o par de prints do **seu**
+capítulo/time (o app casa a ordem dos códigos na descrição com a ordem dos capítulos).
+Assim um vídeo de “10 times” gera 10 cards, cada um com a tela do time certo.
+
+> A varredura é por amostragem (seek direto em pontos do capítulo), não baixa o vídeo
+> inteiro: cada vídeo gasta ~30–60s de rede. O sync processa até 3 vídeos novos por vez
+> (`MAX_FRAME_VIDEOS_PER_SYNC` em `lib/sync.ts`); o restante entra nos syncs seguintes.
+> Vídeos onde as telas não apareceram ficam registrados por 7 dias antes de nova tentativa.
 
 O modal segue o layout do **VGC Roster**: grade dos 6 cards (item, habilidade, natureza
-colorida nos EVs rose/azul, movimentos 2×2) à esquerda; prints + IA + textarea à direita.
+colorida nos EVs rose/azul, movimentos 2×2) à esquerda quando há PokéPaste; prints das abas
+à direita quando não há.
 
 ## 🧪 Testando localmente (sem Upstash, sem Vercel)
 
@@ -133,12 +158,14 @@ são gravados em **`.local-store.json`** na raiz (apague o arquivo para zerar).
 npm install
 
 # Tudo junto (API na porta 3001 + frontend na 5173 com proxy de /api):
-npm run dev:all
+npm run dev
 # → abra http://localhost:5173
 
 # Ou em dois terminais:
-npm run dev:api   # servidor de API local
-npm run dev       # frontend (Vite)
+npm run dev:api   # servidor de API local (reinicia sozinho ao salvar)
+npm run dev:web   # só o frontend (Vite)
+
+# `npm run dev:all` continua funcionando como atalho de `npm run dev`.
 ```
 
 Teste da pipeline **sem subir nem servidor** (só extração, mostra os times do canal):
@@ -160,7 +187,6 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
    - `UPSTASH_REDIS_REST_URL`
    - `UPSTASH_REDIS_REST_TOKEN`
    - `CRON_SECRET` (qualquer texto aleatório — protege o endpoint do cron)
-   - `GEMINI_API_KEY` (opcional — chave grátis para o botão "Gerar time com IA")
    > Com essas variáveis definidas, o app passa a usar o Upstash automaticamente
    > (sem elas, o modo local `.local-store.json` continua valendo).
 4. **Cron**: já configurado no `vercel.json` (`GET /api/sync` a cada hora). O Vercel injeta
@@ -171,11 +197,13 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
 ## ⚠️ Limitações conhecidas
 
 - **Código de réplica sem PokéPaste** não vira composição automática (não existe API
-  pública para resolver código → time). O card fica com o código + selo "prints do time"
-  quando há imagens, e o modal permite gerar o time por IA ou colar o PokéPaste.
-- **Link encurtado que cai num tweet** (t.co → x.com/…/status): o tweet não é seguido
-  automaticamente (só links de tweet **diretos** na descrição geram prints). Se o t.co
-  apontar direto para o PokéPaste (comum), funciona normalmente.
+  pública para resolver código → time). O card fica com o código + os prints das 2 abas
+  extraídos do vídeo (`Moves & More` e `Stats`).
+- **Vídeo sem as telas** (criador não mostrou o time na tela): o time fica só com o código
+  de réplica, sem prints.
+- **Link encurtado que cai num tweet** (t.co → x.com/…/status): o tweet não é aberto — o
+  sinal de “time sem paste” vem de links de tweet **diretos** na descrição e o conteúdo é
+  extraído do vídeo. Se o t.co apontar direto para o PokéPaste (comum), funciona normalmente.
 - **Vídeo removido/privado** depois de publicado: o RSS pode mantê-lo em cache, mas a
   descrição profunda não é mais baixável (o vídeo não entra no feed sem dados).
 - Vários times no mesmo vídeo: o pareamento paste ↔ código é **genérico** —

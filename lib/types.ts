@@ -49,14 +49,11 @@ export interface ReceivedTeam {
   /** Pode estar vazio quando a descrição só tem o código de rental (sem PokéPaste). */
   team: Pokemon[];
   /**
-   * Prints do time encontrados SEM PokéPaste — imagens do tweet do criador
-   * (folha do HOME com ataques/spreads) ou frames da thumbnail do vídeo.
+   * Prints das 2 abas da tela "Replicate This Battle Team?" (Moves & More e
+   * Stats), extraídos do próprio vídeo quando o time não tem PokéPaste.
+   * URLs locais (`/frames/<videoId>-moves.jpg` | `-stats.jpg`).
    */
   teamImages?: string[];
-  /** Texto Showdown do time — gerado por IA ou colado manualmente pelo usuário. */
-  pokepasteText?: string;
-  /** Quem gerou o pokepasteText. */
-  pasteSource?: 'ai' | 'manual';
   extractedAt: string;
 }
 
@@ -67,6 +64,11 @@ export interface SyncMeta {
     total: number;
     errors: string[];
   };
+  /**
+   * Vídeos onde a busca das telas do time não achou nada (videoId → ISO da
+   * tentativa). Evita re-varrer o mesmo vídeo a cada sync por alguns dias.
+   */
+  frameScanMisses?: Record<string, string>;
 }
 
 export interface SyncResult {

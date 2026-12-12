@@ -9,14 +9,17 @@ const ICON_ALIASES: Record<string, string> = {
   // No VGC, "floette" e "floette-mega" em pastes são o Eternal Flower
   // (floette-mega.png do Limitless é um placeholder 404)
   floette: 'floette-eternal',
+  // Tatsugiri: o Limitless só tem arte do form Curly como tatsugiri.png
+  // (tatsugiri-curly.png é 404) — droopy e stretchy têm arquivo próprio
+  'tatsugiri-curly': 'tatsugiri',
 };
 
 export const getPokeIcon = (name: string): string => {
   if (!name) return `${ICON_PREFIX}unown.png`;
   const cleaned = name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
   // O Limitless não tem arte de alguns megas → espécie base
-  // (ex.: Charizard-Mega-Y → charizard, Froslass-Mega → froslass)
-  const withoutMega = cleaned.replace(/-mega(-[xy])?$/, '') || cleaned;
+  // (ex.: Charizard-Mega-Y → charizard, Absol-Mega-Z → absol)
+  const withoutMega = cleaned.replace(/-mega(-[xyz])?$/, '') || cleaned;
   // Aliases (ex.: floette → floette-eternal)
   const sanitized = ICON_ALIASES[withoutMega] ?? withoutMega;
   return `${ICON_PREFIX}${sanitized}.png`;

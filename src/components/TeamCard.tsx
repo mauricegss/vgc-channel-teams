@@ -1,5 +1,6 @@
 import type { ReceivedTeam } from '../types';
 import PokemonIcon from './PokemonIcon';
+import TeamBadges from './TeamBadges';
 import { formatDate } from '../utils';
 
 interface TeamCardProps {
@@ -48,59 +49,7 @@ const TeamCard = ({ team, isFavorite, onSelect, onToggleFavorite }: TeamCardProp
         </span>
 
         {/* Código de réplica + PokéPaste */}
-        <div className="flex items-center gap-1 flex-wrap">
-          {team.rentalCode && (
-            <span
-              className="text-[10px] text-indigo-300 font-mono bg-indigo-900/40 px-1.5 py-[1px] rounded select-all"
-              title="Código de réplica (SV)"
-            >
-              🎮 {team.rentalCode}
-            </span>
-          )}
-          {team.pokepasteUrl && (
-            <a
-              href={team.pokepasteUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={e => e.stopPropagation()}
-              className="text-[10px] text-sky-300 bg-sky-950/60 border border-sky-900/50 px-1.5 py-[1px] rounded hover:bg-sky-900/40 transition-colors"
-              title="Abrir PokéPaste (time completo)"
-            >
-              PokéPaste ↗
-            </a>
-          )}
-          {!team.pokepasteUrl && team.rentalCode && (
-            <span className="text-[10px] text-amber-300/80 bg-amber-950/40 border border-amber-900/40 px-1.5 py-[1px] rounded">
-              {team.teamImages && team.teamImages.length > 0
-                ? 'prints do time'
-                : 'sem composição'}
-            </span>
-          )}
-          {team.pasteSource === 'ai' && (
-            <span
-              className="text-[10px] text-purple-300 bg-purple-950/50 border border-purple-900/50 px-1.5 py-[1px] rounded"
-              title="Time lido nas imagens por IA gratuita"
-            >
-              🤖 IA
-            </span>
-          )}
-          {team.pasteSource === 'manual' && (
-            <span
-              className="text-[10px] text-emerald-300 bg-emerald-950/50 border border-emerald-900/50 px-1.5 py-[1px] rounded"
-              title="PokéPaste colado por você"
-            >
-              ✍️ seu
-            </span>
-          )}
-          {!team.pokepasteUrl && team.teamImages && team.teamImages.length > 0 && (
-            <span
-              className="text-[10px] text-sky-300/90 bg-sky-950/50 border border-sky-900/50 px-1.5 py-[1px] rounded"
-              title="Prints do time encontrados no vídeo/tweet"
-            >
-              🖼️ {team.teamImages.length}
-            </span>
-          )}
-        </div>
+        <TeamBadges team={team} />
 
         {/* Time completo (ícones) + ações */}
         <div className="flex items-end justify-between gap-2 mt-auto pt-0.5">

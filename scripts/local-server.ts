@@ -2,8 +2,9 @@
  * Servidor de API LOCAL — permite testar o app inteiro sem Upstash e sem Vercel.
  *
  * Uso:
- *   npm run dev:api          (porta 3001)
- *   npm run dev:all          (API + frontend juntos)
+ *   npm run dev            (API na 3001 + frontend na 5173 — o recomendado)
+ *   npm run dev:api        (só a API, com --watch)
+ *   npm run dev:web        (só o frontend)
  *
  * O Vite (porta 5173) faz proxy de /api para cá automaticamente (vite.config.ts).
  * Os dados ficam em `.local-store.json` na raiz do projeto.
@@ -19,13 +20,12 @@ import channelsHandler from '../api/channels';
 import teamsHandler from '../api/teams';
 import favoritesHandler from '../api/favorites';
 import syncHandler from '../api/sync';
-import pasteHandler from '../api/paste';
 import type { ApiRequest, ApiResponse } from '../lib/http';
 
 const PORT = Number(process.env.API_PORT ?? 3001);
 
-// Carrega `.env` da raiz (se existir) sem dependências — GEMINI_API_KEY etc.
-// (os handlers leem process.env em tempo de execução, então dá tempo)
+// Carrega `.env` da raiz (se existir) sem dependências — ex.: credenciais do
+// Upstash Redis, quando o modo local for trocado para a nuvem.
 const envPath = resolve(process.cwd(), '.env');
 if (existsSync(envPath)) {
   for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
@@ -43,7 +43,6 @@ const routes: Record<string, Handler> = {
   '/api/teams': teamsHandler,
   '/api/favorites': favoritesHandler,
   '/api/sync': syncHandler,
-  '/api/paste': pasteHandler,
 };
 
 /** Adapta o res nativo do Node à interface ApiResponse dos handlers. */
@@ -119,6 +118,6 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`🚀 API local rodando em http://localhost:${PORT}`);
-  console.log('   Rotas: /api/channels · /api/teams · /api/favorites · /api/sync · /api/paste');
+  console.log('   Rotas: /api/channels · /api/teams · /api/favorites · /api/sync');
   console.log('   Armazenamento: .local-store.json (apague o arquivo para zerar os dados)');
 });
