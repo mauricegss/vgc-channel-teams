@@ -202,11 +202,25 @@ export async function runSync(): Promise<SyncResult> {
     const framesByVideo = new Map<string, TeamFramePair[]>();
     let frameMisses: Record<string, string> = {};
     {
-      // Vídeos que já têm prints reais extraídos do vídeo não são varridos de novo
+      // Vídeos que já têm prints reais extraídos do vídeo não são varridos de novo.
+      // Exceção: compilação com times "inconsistentes" (uns com 2 abas, outros
+      // com só 1) é varrida outra vez — o time incompleto costuma ter uma aba
+      // exibida por poucos segundos que a varredura anterior não pegou.
+      const framesPerVideo = new Map<string, number[]>();
+      for (const team of existingTeams) {
+        if (team.pokepasteId) continue;
+        const images = team.teamImages ?? [];
+        if (images.length > 0 && !images.every(isFrameImage)) continue; // antigas: serão apagadas
+        const counts = framesPerVideo.get(team.videoId) ?? [];
+        counts.push(images.length);
+        framesPerVideo.set(team.videoId, counts);
+      }
       const alreadyHasFrames = new Set(
-        existingTeams
-          .filter(team => team.teamImages && team.teamImages.every(isFrameImage))
-          .map(team => team.videoId)
+        [...framesPerVideo.entries()]
+          // Só conta como pronto se ALGUM time já tem print e todos os times
+          // do vídeo estão iguais (0 e 0, 2 e 2…). "2 e 1" ou "2 e 0" → revarre.
+          .filter(([, counts]) => counts.some(count => count > 0) && new Set(counts).size === 1)
+          .map(([videoId]) => videoId)
       );
 
       // Falhas recentes ficam registradas (não re-varremos por alguns dias)
@@ -233,6 +247,18 @@ export async function runSync(): Promise<SyncResult> {
           const pairs = await extractTeamFrameGroups(videoId, item.video.description);
           if (pairs.length > 0) framesByVideo.set(videoId, pairs);
           else frameMisses[videoId] = new Date().toISOString();
+
+          // Revarredura de compilação incompleta: se mesmo assim algum time
+          // continuou com menos prints que os irmãos, espera alguns dias antes
+          // de tentar de novo (evita varrer o vídeo em todo sync).
+          const known = framesPerVideo.get(videoId);
+          if (
+            known &&
+            new Set(known).size > 1 &&
+            pairs.some(pair => pair.images.length < 2)
+          ) {
+            frameMisses[videoId] = new Date().toISOString();
+          }
         } catch (error) {
           frameMisses[videoId] = new Date().toISOString();
           errors.push(
@@ -440,14 +466,18 @@ export async function runSync(): Promise<SyncResult> {
     // códigos na descrição).
     if (framesByVideo.size > 0) {
       for (const team of teams) {
-        if (team.pokepasteId || (team.teamImages && team.teamImages.length > 0)) continue;
+        if (team.pokepasteId) continue;
         const pairs = framesByVideo.get(team.videoId);
         if (!pairs) continue;
         const refs = refsByVideo.get(team.videoId);
         const index =
           team.rentalCode && refs ? Math.max(0, refs.codes.indexOf(team.rentalCode)) : 0;
         const images = framesForIndex(pairs, index);
-        if (images) team.teamImages = images;
+        // Só substitui se o vídeo agora oferece mais prints do que o time tem
+        // (ex.: a aba Stats que antes não tinha sido encontrada).
+        if (images && images.length > (team.teamImages?.length ?? 0)) {
+          team.teamImages = images;
+        }
       }
     }
 
@@ -466,18 +496,14 @@ export async function runSync(): Promise<SyncResult> {
           changed = true;
         }
         const pairs = framesByVideo.get(favorite.videoId);
-        if (
-          pairs &&
-          !favorite.pokepasteId &&
-          !(favorite.teamImages && favorite.teamImages.length > 0)
-        ) {
+        if (pairs && !favorite.pokepasteId) {
           const refs = refsByVideo.get(favorite.videoId);
           const index =
             favorite.rentalCode && refs
               ? Math.max(0, refs.codes.indexOf(favorite.rentalCode))
               : 0;
           const images = framesForIndex(pairs, index);
-          if (images) {
+          if (images && images.length > (favorite.teamImages?.length ?? 0)) {
             favorite.teamImages = images;
             changed = true;
           }

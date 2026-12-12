@@ -125,12 +125,18 @@ Como funciona (`lib/videoframes.ts`):
      por time) → cada capítulo vira um trecho, na ordem do vídeo;
 3. cada trecho é varrido atrás da **pílula verde da aba ativa**: o app exige o formato de
    aba (largura/altura de barra) e confere de que lado está a aba inativa — verde à
-   esquerda = **Moves & More**; à direita = **Stats**. Fundo verde/lime de gameplay não
-   passa (o verde da aba é mais saturado: G bem acima de R e de B);
-4. 1 frame em **alta resolução** (720p) por aba encontrada é salvo em
+   esquerda = **Moves & More**; à direita = **Stats**. O fundo verde/lime da tela não
+   passa (o azul da pílula é baixo, B≈30–70; o fundo lime tem B≈150+), o que funciona
+   mesmo em vídeos com cor mais “lavada”;
+4. primeiro tenta uma amostragem rápida do trecho; se faltar alguma aba (ex.: o criador
+   deixa o **Stats** só 3–4s no ar), faz uma **varredura densa** (1 frame a cada 2s) com
+   parada antecipada assim que encontra o que faltava;
+5. 1 frame em **alta resolução** (720p) por aba encontrada é salvo em
    `public/frames/<videoId>-moves.jpg` / `-stats.jpg` e o time fica com os 2 prints.
    Em compilação os arquivos ganham o número do time: `<videoId>-1-moves.jpg`,
    `<videoId>-1-stats.jpg`, `<videoId>-2-moves.jpg`…
+6. compilações com times “inconsistentes” (uns com 2 abas, outros com 1) são varridas de
+   novo para completar o que faltou; se mesmo assim a aba não aparecer, espera 7 dias.
 
 O card ganha o selo `🖼️ 2` e o modal mostra **Moves & More** e **Stats** lado a lado
 (com link para abrir em tamanho cheio). Se o vídeo mostrar só uma das abas, o time fica
@@ -141,7 +147,8 @@ capítulo/time (o app casa a ordem dos códigos na descrição com a ordem dos c
 Assim um vídeo de “10 times” gera 10 cards, cada um com a tela do time certo.
 
 > A varredura é por amostragem (seek direto em pontos do capítulo), não baixa o vídeo
-> inteiro: cada vídeo gasta ~30–60s de rede. O sync processa até 3 vídeos novos por vez
+> inteiro: cada vídeo gasta ~30–60s de rede. A varredura densa só roda quando falta uma
+> aba, e para no instante em que ela aparece. O sync processa até 3 vídeos novos por vez
 > (`MAX_FRAME_VIDEOS_PER_SYNC` em `lib/sync.ts`); o restante entra nos syncs seguintes.
 > Vídeos onde as telas não apareceram ficam registrados por 7 dias antes de nova tentativa.
 

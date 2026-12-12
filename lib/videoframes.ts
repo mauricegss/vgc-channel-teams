@@ -21,9 +21,9 @@
  *      (URLs /frames/<videoId>-moves.jpg e -stats.jpg; em compilação,
  *      /frames/<videoId>-<n>-moves.jpg com n = capítulo/time)
  *
- * Se nada for encontrado, o chamador cai para a thumbnail (degradação suave).
+ * Se nada for encontrado, o time fica só com o código de réplica (sem print).
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -35,8 +35,8 @@ const YT_DLP = resolve(process.cwd(), 'scripts/bin/yt-dlp.exe');
 const FRAMES_DIR = resolve(process.cwd(), 'public/frames');
 const STREAM_TTL_MS = 30 * 60_000;
 
-/** Passagem única de varredura: 1 frame a cada 3s, reduzido a 320x180. */
-const SCAN_STEP_S = 3;
+/** Passagem densa: 1 frame a cada 2s, reduzido a 320x180. */
+const SCAN_STEP_S = 2;
 const SCAN_W = 320;
 const SCAN_H = 180;
 /** Janela padrão quando a descrição não tem capítulos. */
@@ -250,7 +250,7 @@ async function getStreamUrl(videoId: string, purpose: StreamPurpose | 'basic' = 
  * Battle Team?" e sem o botão "Yes"), porque não depende de posições fixas —
  * só do tamanho da pílula e da vizinhança.
  */
-function classifyFrame(frame: Buffer, offset: number): TeamTab | null {
+export function classifyFrame(frame: Buffer, offset: number): TeamTab | null {
   const y0 = Math.round(BAND_Y0 * SCAN_H);
   const y1 = Math.round(BAND_Y1 * SCAN_H);
 
@@ -261,13 +261,14 @@ function classifyFrame(frame: Buffer, offset: number): TeamTab | null {
   for (let y = y0; y < y1; y++) {
     for (let x = 0; x < SCAN_W; x++) {
       const o = offset + (y * SCAN_W + x) * 3;
-      // Verde da ABA: G bem acima de B e também acima de R (o fundo lime
-      // claro de algumas telas tem R alto e não passa; gameplay também não).
-      if (
-        frame[o + 1] - frame[o + 2] > 40 &&
-        frame[o + 1] - frame[o] > 20 &&
-        frame[o + 1] > 170
-      ) {
+      // Verde da ABA: azul baixo é o sinal mais estável (pílula verde tem
+      // B≈30–70; fundo lime claro tem B≈150+; aba inativa/bege, B≈180+).
+      // Assim funciona também em vídeos com cor "lavada" (ex.: R≈G, o que
+      // derrubava o antigo teste G−R>20) sem pegar o fundo lime.
+      const r = frame[o];
+      const g = frame[o + 1];
+      const b = frame[o + 2];
+      if (b < 125 && g > 150 && g - b > 55 && g > r - 15) {
         colCount[x]++;
         if (colMinY[x] < 0) colMinY[x] = y;
         colMaxY[x] = y;
@@ -277,6 +278,8 @@ function classifyFrame(frame: Buffer, offset: number): TeamTab | null {
 
   // Runs horizontais: escolhe o que tem cara de aba (largura/altura/densidade).
   // Isso separa a pílula de outros verdes na faixa (setas, decoração…).
+  // Colunas com 1 pixel já contam: em vídeos comprimidos a pílula é fina e o
+  // texto escuro por cima zera/diminui o verde em várias colunas.
   interface Pill {
     x0: number;
     x1: number;
@@ -287,20 +290,29 @@ function classifyFrame(frame: Buffer, offset: number): TeamTab | null {
   let pill: Pill | null = null;
   let runStart = -1;
   for (let x = 0; x <= SCAN_W; x++) {
-    const on = x < SCAN_W && colCount[x] >= 2;
+    const on = x < SCAN_W && colCount[x] >= 1;
     if (on && runStart < 0) runStart = x;
     if (!on && runStart >= 0) {
       const x0 = runStart;
       const x1 = x - 1;
       runStart = -1;
-      let minY = SCAN_H;
-      let maxY = -1;
       let px = 0;
+      const mins: number[] = [];
+      const maxs: number[] = [];
       for (let xx = x0; xx <= x1; xx++) {
         px += colCount[xx];
-        if (colMinY[xx] >= 0 && colMinY[xx] < minY) minY = colMinY[xx];
-        if (colMaxY[xx] > maxY) maxY = colMaxY[xx];
+        if (colMinY[xx] >= 0) {
+          mins.push(colMinY[xx]);
+          maxs.push(colMaxY[xx]);
+        }
       }
+      // Medianas em vez de mínimo/máximo: 1 pixel verde solto na coluna (sprite,
+      // decoração) não infla a altura da pílula e a faz ser descartada.
+      mins.sort((a, b) => a - b);
+      maxs.sort((a, b) => a - b);
+      const mid = Math.floor(mins.length / 2);
+      const minY = mins[mid] ?? SCAN_H;
+      const maxY = maxs[mid] ?? -1;
       const w = x1 - x0;
       const h = maxY - minY;
       if (w < PILL_W_MIN * SCAN_W || w > PILL_W_MAX * SCAN_W) continue;
@@ -346,47 +358,90 @@ interface ScanHit {
   t: number;
 }
 
-/** Amostra a janela inteira em uma passada e devolve os instantes por aba. */
-async function scanWindow(
+/**
+ * Varredura densa da janela: ffmpeg decodifica em sequência amostrando 1
+ * frame a cada `SCAN_STEP_S` segundos e o processo é MORTO assim que as abas
+ * pedidas aparecem. Pega exibições curtas (3–4s) e não baixa o trecho
+ * inteiro quando não precisa.
+ */
+function scanWindow(
   streamUrl: string,
-  window: TeamWindow
+  window: TeamWindow,
+  needed: TeamTab[] = ['moves', 'stats']
 ): Promise<ScanHit[]> {
   const duration = window.end - window.start;
   const frameSize = SCAN_W * SCAN_H * 3;
-  const { stdout } = await execFileAsync(
-    ffmpegPath as string,
-    [
-      '-ss',
-      String(window.start),
-      '-t',
-      String(duration),
-      '-i',
-      streamUrl,
-      '-vf',
-      `fps=1/${SCAN_STEP_S},scale=${SCAN_W}:${SCAN_H}`,
-      '-f',
-      'rawvideo',
-      '-pix_fmt',
-      'rgb24',
-      '-',
-    ],
-    {
-      timeout: 300_000,
-      maxBuffer: 128 * 1024 * 1024,
-      encoding: 'buffer',
-    }
-  );
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      ffmpegPath as string,
+      [
+        '-ss',
+        String(window.start),
+        '-t',
+        String(duration),
+        '-i',
+        streamUrl,
+        '-vf',
+        `fps=1/${SCAN_STEP_S},scale=${SCAN_W}:${SCAN_H}`,
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'rgb24',
+        '-',
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] }
+    );
 
-  const hits: ScanHit[] = [];
-  const count = Math.floor(stdout.length / frameSize);
-  for (let i = 0; i < count; i++) {
-    const tab = classifyFrame(stdout, i * frameSize);
-    if (!tab) continue;
-    if (hits.some(hit => hit.tab === tab)) continue; // 1 instante chega
-    hits.push({ tab, t: window.start + i * SCAN_STEP_S + 1 });
-    if (hits.length === 2) break;
-  }
-  return hits;
+    const hits: ScanHit[] = [];
+    let pending: Buffer = Buffer.alloc(0);
+    let frameIndex = 0;
+    let done = false;
+    let timer: NodeJS.Timeout | undefined;
+
+    const finish = (error?: Error) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      // Erro de rede/processo só derruba se nada foi encontrado
+      if (error && hits.length === 0) reject(error);
+      else resolve(hits);
+    };
+
+    timer = setTimeout(() => {
+      proc.kill();
+      finish();
+    }, 300_000);
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      if (done) return;
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      let offset = 0;
+      while (pending.length - offset >= frameSize) {
+        const tab = classifyFrame(pending, offset);
+        offset += frameSize;
+        frameIndex++;
+        if (!tab) continue;
+        if (!hits.some(hit => hit.tab === tab)) {
+          hits.push({ tab, t: window.start + (frameIndex - 1) * SCAN_STEP_S + 1 });
+        }
+        if (needed.every(tab => hits.some(hit => hit.tab === tab))) {
+          proc.kill();
+          finish();
+          return;
+        }
+      }
+      pending = offset === 0 ? pending : pending.subarray(offset);
+    });
+    proc.on('error', error => finish(error as Error));
+    proc.on('close', () => {
+      if (process.env.DEBUG_FRAMES) {
+        console.log(
+          `[scan] t=${window.start}-${window.end} frames=${frameIndex} hits=${hits.map(hit => `${hit.tab}@${hit.t}s`).join(',') || '-'}`
+        );
+      }
+      finish();
+    });
+  });
 }
 
 /** Um frame solto em 320x180 (pixels crus) do instante pedido. */
@@ -530,14 +585,50 @@ export async function extractTeamFrameGroups(
   }
   const scanUrl = scanSettled.status === 'fulfilled' ? scanSettled.value : extractUrl;
 
-  const scan = async (window: TeamWindow): Promise<ScanHit[]> => {
+  /** Roda a varredura no stream leve; se falhar, tenta o de extração. */
+  const withFallback = async <T>(run: (url: string) => Promise<T>): Promise<T> => {
     try {
-      return multi ? await probeWindow(scanUrl, window) : await scanWindow(scanUrl, window);
+      return await run(scanUrl);
     } catch (error) {
       if (scanUrl === extractUrl) throw error;
-      // Stream de varredura falhou → tenta a de extração (mais pesada)
-      return multi ? await probeWindow(extractUrl, window) : await scanWindow(extractUrl, window);
+      return run(extractUrl);
     }
+  };
+
+  const mergeHits = (base: ScanHit[], extra: ScanHit[]): ScanHit[] => {
+    const out = [...base];
+    for (const hit of extra) {
+      if (!out.some(item => item.tab === hit.tab)) out.push(hit);
+    }
+    return out;
+  };
+
+  /**
+   * Acha os instantes das abas num trecho:
+   * 1. amostragem rápida (barata) — cobre a maioria dos vídeos;
+   * 2. se faltar alguma aba, varredura densa (1 frame/2s) com parada
+   *    antecipada — pega exibições curtas, tipo a aba Stats por 3–4s.
+   */
+  const scanWindowFor = async (window: TeamWindow, needed: TeamTab[]): Promise<ScanHit[]> => {
+    if (!multi) return withFallback(url => scanWindow(url, window, needed));
+    let hits: ScanHit[] = [];
+    try {
+      hits = await withFallback(url => probeWindow(url, window));
+    } catch {
+      hits = [];
+    }
+    const stillMissing = needed.filter(tab => !hits.some(hit => hit.tab === tab));
+    if (stillMissing.length > 0) {
+      try {
+        hits = mergeHits(
+          hits,
+          await withFallback(url => scanWindow(url, window, stillMissing))
+        );
+      } catch {
+        // mantém o que a amostragem já achou
+      }
+    }
+    return hits;
   };
 
   mkdirSync(FRAMES_DIR, { recursive: true });
@@ -557,7 +648,7 @@ export async function extractTeamFrameGroups(
     const missing = tabs.filter(tab => !existsSync(resolve(FRAMES_DIR, fileName(i, tab))));
     if (missing.length > 0) {
       try {
-        hits = await scan(window);
+        hits = await scanWindowFor(window, missing);
       } catch {
         hits = []; // um trecho com problema não derruba o vídeo inteiro
       }
