@@ -159,11 +159,14 @@ export async function runSync(): Promise<SyncResult> {
 
     // Resolve links encurtados (t.co, bit.ly…) onde não há PokéPaste direto —
     // ex.: "Colar: https://t.co/..." que redireciona para pokepast.es/...
+    // Mesmo quando o vídeo já tem um time salvo, resolve se a descrição também
+    // tem códigos soltos: é o único jeito de saber que o código pertence ao
+    // paste e não é um time novo (evita card duplicado).
     const needResolution = perVideo.filter(
       item =>
         item.refs.pastes.length === 0 &&
         item.refs.shortLinks.length > 0 &&
-        !videosWithExistingPaste.has(item.video.videoId)
+        (!videosWithExistingPaste.has(item.video.videoId) || item.refs.codes.length > 0)
     );
     await Promise.all(
       needResolution.map(async item => {
@@ -623,22 +626,24 @@ export async function runSync(): Promise<SyncResult> {
       }
     }
 
-    // Vídeos que já têm time completo (com PokéPaste) — entradas antigas
-    // "só código" que representam o MESMO time (mesmo código) são removidas.
-    // Em descrições mistas (pastes + times só-código diferentes), os códigos
-    // distintos são preservados.
-    const pasteTeamCodes = new Set(
-      [...existingTeams, ...newEntries]
-        .filter(team => team.pokepasteId && team.rentalCode)
-        .map(team => `${team.videoId}#${team.rentalCode}`)
-    );
-    let teams = existingTeams.filter(
-      team =>
-        team.pokepasteId ||
-        !team.rentalCode ||
-        !pasteTeamCodes.has(`${team.videoId}#${team.rentalCode}`)
-    );
-    teams = [...teams, ...newEntries];
+    // Entradas "só código" que representam o MESMO time de um PokéPaste
+    // (mesmo vídeo + mesmo código) são duplicatas — vale tanto para as que já
+    // estavam salvas quanto para as criadas neste sync. Em descrições mistas
+    // (pastes + times só-código diferentes), os códigos distintos ficam.
+    let teams = [...existingTeams, ...newEntries];
+    {
+      const pasteTeamCodes = new Set(
+        teams
+          .filter(team => team.pokepasteId && team.rentalCode)
+          .map(team => `${team.videoId}#${team.rentalCode}`)
+      );
+      teams = teams.filter(
+        team =>
+          team.pokepasteId ||
+          !team.rentalCode ||
+          !pasteTeamCodes.has(`${team.videoId}#${team.rentalCode}`)
+      );
+    }
 
     // Remove do feed entradas fora da janela de datas (lib/config.ts)
     teams = teams.filter(team => !team.publishedAt || isWithinFeedWindow(team.publishedAt));
