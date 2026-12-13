@@ -213,6 +213,8 @@ export async function runSync(): Promise<SyncResult> {
     let frameMisses: Record<string, string> = {};
     /** Fila persistente: vídeos que ainda precisam dos prints. */
     let frameBacklog: Record<string, FrameBacklogItem> = {};
+    /** Cards antigos que ainda nem entraram na fila (backfill adiado). */
+    let backfillPending = 0;
     /** Cópia da fila antes das resoluções (para criar cards "só prints"). */
     let backlogSnapshot: FrameBacklogItem[] = [];
     /** refs de cada vídeo (para casar código de réplica → prints). */
@@ -322,9 +324,14 @@ export async function runSync(): Promise<SyncResult> {
         let backfilled = 0;
         let creds: Awaited<ReturnType<typeof fetchInnertubeCreds>> | null = null;
         for (const [videoId, teams] of pendingOldVideos) {
-          if (backfilled >= MAX_FRAME_BACKFILL_PER_SYNC) break;
           const counts = teams.map(team => team.teamImages?.length ?? 0);
           if (counts.some(count => count > 0) && new Set(counts).size === 1) continue;
+          // Fila cheia nesta rodada: conta como pendente para a interface
+          // encadear outro sync em vez de esperar um clique.
+          if (backfilled >= MAX_FRAME_BACKFILL_PER_SYNC) {
+            backfillPending++;
+            continue;
+          }
           backfilled++;
           try {
             creds ??= await fetchInnertubeCreds();
@@ -335,12 +342,18 @@ export async function runSync(): Promise<SyncResult> {
             }
             const refs = extractRefs(video.description);
             if (!needsVideoFrames(refs, videoId)) {
+              // Nada a extrair neste vídeo: registra a tentativa para não
+              // rebaixar a descrição em todo sync.
+              frameMisses[videoId] = new Date().toISOString();
               continue;
             }
             const channel = channels.find(item => item.id === teams[0].channelId);
             if (!channel) continue;
             const windows = buildTeamWindowsForRefs(video.description, refs);
-            if (windows.length === 0) continue;
+            if (windows.length === 0) {
+              frameMisses[videoId] = new Date().toISOString();
+              continue;
+            }
             frameBacklog[videoId] = {
               videoId,
               channelId: channel.id,
@@ -724,12 +737,16 @@ export async function runSync(): Promise<SyncResult> {
     meta.frameBacklog = frameBacklog;
     await saveMeta(meta);
 
-    const pendingFrames = Object.keys(frameBacklog).length;
+    // Só conta o que ainda pode ser varrido agora: vídeos em "misses" ficam de
+    // fora por 7 dias e não devem manter a interface sincronizando. Inclui os
+    // cards antigos que o backfill ainda não conseguiu enfileirar.
+    const pendingFrames =
+      Object.keys(frameBacklog).filter(videoId => !frameMisses[videoId]).length + backfillPending;
     if (pendingFrames > 0) {
       console.log(`🎞️  ${pendingFrames} vídeo(s) aguardando prints na fila dos próximos syncs.`);
     }
 
-    return { added: newEntries.length, total: teams.length, errors };
+    return { added: newEntries.length, total: teams.length, errors, pending: pendingFrames };
   } finally {
     await releaseSyncLock();
   }

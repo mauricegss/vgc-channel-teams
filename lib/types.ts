@@ -108,4 +108,10 @@ export interface SyncResult {
   total: number;
   errors: string[];
   locked?: boolean;
+  /**
+   * Vídeos que ainda precisam de prints e vão ser varridos nos próximos syncs.
+   * A interface usa isso para encadear syncs automaticamente até zerar a fila
+   * (um clique em "sincronizar" resolve tudo, sem esperar o próximo clique).
+   */
+  pending?: number;
 }
