@@ -5,6 +5,7 @@ dist
 .env.*
 !.env.example
 .local-store.json
+sessao-opencode.json
 *.local
 *.tsbuildinfo
 # binários locais (yt-dlp.exe, frames extraídos do vídeo)
