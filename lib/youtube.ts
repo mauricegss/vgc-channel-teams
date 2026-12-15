@@ -15,6 +15,8 @@ export interface FeedVideo {
   description: string;
   publishedAt: string;
   thumbnailUrl: string;
+  /** true para transmissões ao vivo e VODs de live (YouTube: isLiveContent). */
+  isLiveContent?: boolean;
 }
 
 export interface ResolvedChannel {
@@ -387,6 +389,48 @@ export async function fetchChannelVideoTab(
   return { videos, creds };
 }
 
+/** Resposta crua do innertube /player (null quando o YouTube falha). */
+async function fetchPlayerData(
+  videoId: string,
+  creds: InnertubeCreds
+): Promise<Record<string, any> | null> {
+  try {
+    return (await postJson(`https://www.youtube.com/youtubei/v1/player?key=${creds.apiKey}`, {
+      videoId,
+      context: { client: { clientName: 'WEB', clientVersion: creds.clientVersion, hl: 'en', gl: 'US' } },
+      contentCheckOk: true,
+      racyCheckOk: true,
+    })) as Record<string, any>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Live ou VOD de live (inclusive transmissão já encerrada): o YouTube marca
+ * `isLiveContent: true` e/ou envia `liveBroadcastDetails`. Vídeos publicados
+ * normalmente têm `isLiveContent: false` e não têm `liveBroadcastDetails`.
+ */
+function isLivePlayerData(data: Record<string, any>): boolean {
+  const details = data?.videoDetails;
+  const microformat = data?.microformat?.playerMicroformatRenderer;
+  return (
+    details?.isLiveContent === true ||
+    details?.isLive === true ||
+    Boolean(microformat?.liveBroadcastDetails)
+  );
+}
+
+/** Status de live para um vídeo do RSS; null quando o YouTube não respondeu. */
+export async function fetchVideoLiveStatus(
+  videoId: string,
+  creds: InnertubeCreds
+): Promise<boolean | null> {
+  const data = await fetchPlayerData(videoId, creds);
+  if (!data?.videoDetails) return null;
+  return isLivePlayerData(data);
+}
+
 /**
  * Busca título + descrição COMPLETA + data exata de um vídeo via
  * API innertube (funciona mesmo para vídeos fora do RSS).
@@ -397,14 +441,10 @@ export async function fetchVideoDetails(
   creds: InnertubeCreds
 ): Promise<FeedVideo | null> {
   try {
-    const data = (await postJson(`https://www.youtube.com/youtubei/v1/player?key=${creds.apiKey}`, {
-      videoId,
-      context: { client: { clientName: 'WEB', clientVersion: creds.clientVersion, hl: 'en', gl: 'US' } },
-      contentCheckOk: true,
-      racyCheckOk: true,
-    })) as Record<string, any>;
+    const data = await fetchPlayerData(videoId, creds);
+    if (!data) return null;
 
-    const details = data?.videoDetails;
+    const details = data.videoDetails;
     if (!details || typeof details.shortDescription !== 'string') return null;
 
     const publishDate = data?.microformat?.playerMicroformatRenderer?.publishDate;
@@ -424,6 +464,7 @@ export async function fetchVideoDetails(
       description: details.shortDescription,
       publishedAt: publishedAt.toISOString(),
       thumbnailUrl: thumbUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      isLiveContent: isLivePlayerData(data),
     };
   } catch {
     return null;
@@ -459,29 +500,67 @@ export function rssCoversWindow(
  *  - RSS (descrição completa dos ~15 mais recentes)
  *  + aba "Vídeos" (descobre IDs mais antigos) + innertube (descrição deles)
  *
+ * Também marca cada vídeo com `isLiveContent` (RSS não traz esse dado; player
+ * innertube traz). O status fica em `liveStatusCache` para não repetir a
+ * consulta nos próximos syncs.
+ *
  * `seenIds` evita refazer o download de descrições já processadas.
  */
 export async function fetchChannelAllVideos(
   channelId: string,
   seenIds: Set<string>,
-  opts: DeepFetchOptions
+  opts: DeepFetchOptions,
+  liveStatusCache: Record<string, boolean> = {}
 ): Promise<FeedVideo[]> {
   const rss = await fetchChannelFeed(channelId);
 
-  // Saída antecipada: RSS já cobre a janela → nada a descobrir além dele
-  if (rssCoversWindow(rss, FEED_CONFIG.since)) return rss;
-
-  const rssIds = new Set(rss.map(video => video.videoId));
+  // Saída antecipada da busca profunda: RSS já cobre a janela.
+  const needsDiscovery = !rssCoversWindow(rss, FEED_CONFIG.since);
 
   let tab: TabVideo[] = [];
   let creds: InnertubeCreds | null = null;
-  try {
-    const result = await fetchChannelVideoTab(channelId, opts);
-    tab = result.videos;
-    creds = result.creds;
-  } catch {
-    // sem a aba, seguimos apenas com o RSS (degradação suave)
+  if (needsDiscovery) {
+    try {
+      const result = await fetchChannelVideoTab(channelId, opts);
+      tab = result.videos;
+      creds = result.creds;
+    } catch {
+      // sem a aba, seguimos apenas com o RSS (degradação suave)
+    }
   }
+
+  // Lives e VODs de live não entram no feed. O RSS não informa isso, então
+  // consulta o player só para os IDs ainda sem status no cache.
+  const pendingLive = rss.filter(video => liveStatusCache[video.videoId] === undefined);
+  if (pendingLive.length > 0) {
+    if (!creds) {
+      try {
+        creds = await fetchInnertubeCreds();
+      } catch {
+        // sem credencial: mantém os vídeos do RSS sem o filtro de live
+      }
+    }
+    if (creds) {
+      const activeCreds = creds;
+      for (let i = 0; i < pendingLive.length; i += DEEP_CONCURRENCY) {
+        const batch = pendingLive.slice(i, i + DEEP_CONCURRENCY);
+        const results = await Promise.all(
+          batch.map(video => fetchVideoLiveStatus(video.videoId, activeCreds))
+        );
+        results.forEach((live, index) => {
+          if (live !== null) liveStatusCache[batch[index].videoId] = live;
+        });
+      }
+    }
+  }
+  for (const video of rss) {
+    const live = liveStatusCache[video.videoId];
+    if (typeof live === 'boolean') video.isLiveContent = live;
+  }
+
+  if (!needsDiscovery) return rss;
+
+  const rssIds = new Set(rss.map(video => video.videoId));
 
   const sinceMs = FEED_CONFIG.since ? Date.parse(FEED_CONFIG.since) : NaN;
   const cutoffMs = Number.isNaN(sinceMs)

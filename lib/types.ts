@@ -101,6 +101,12 @@ export interface SyncMeta {
   frameScanMisses?: Record<string, string>;
   /** Fila persistente de vídeos que ainda precisam dos prints. */
   frameBacklog?: Record<string, FrameBacklogItem>;
+  /**
+   * Cache por videoId: true = live/VOD de live (não entra no feed), false =
+   * vídeo publicado normalmente. O RSS não informa isso; evita consultar o
+   * player innertube de novo a cada sync.
+   */
+  videoLiveStatus?: Record<string, boolean>;
 }
 
 export interface SyncResult {

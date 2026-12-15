@@ -25,7 +25,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
 import { extractRefs, normalizeLabel, pairCodesWithPastes } from './extract';
@@ -711,6 +711,149 @@ async function extractFrame(streamUrl: string, at: number, outPath: string): Pro
     );
   }
   if (!existsSync(outPath)) throw new Error(`ffmpeg não gravou ${outPath}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* Vídeos sem nenhuma pista na descrição                               */
+/* ------------------------------------------------------------------ */
+
+/** Até onde procurar a tela do time quando a descrição não tem refs. */
+const ORPHAN_PROBE_END_S = 10 * 60;
+/** Intervalo da amostragem inicial (a tela do time fica minutos no ar). */
+const ORPHAN_PROBE_STEP_S = 20;
+/** Teto de tempo da sonda (protege de streams ao vivo/seek lento). */
+const ORPHAN_PROBE_MAX_MS = 150_000;
+/**
+ * A tela "Replicate This Battle Team?" tem fundo bege/lavanda dominante
+ * (~30–45% dos pixels) e os cards roxos dos times ocupam outros ~42%.
+ * Menus, listas de times, batalhas e efeitos (explosões amarelas, barras de
+ * HP verdes) podem enganar a pílula verde ou a fração bege isoladamente
+ * (bege ~0.28 com roxo ~0.003). Exigir as duas frações evita transformar
+ * qualquer cena em print de time.
+ */
+const TEAM_SCREEN_BEIGE_MIN = 0.2;
+const TEAM_SCREEN_PURPLE_MIN = 0.1;
+
+const isTeamScreenPixel = (r: number, g: number, b: number): boolean =>
+  r >= 175 && g >= 165 && b >= 135 && r - b >= 12 && Math.abs(r - g) < 45;
+
+const isTeamCardPixel = (r: number, g: number, b: number): boolean =>
+  b > r + 25 && b > g + 20 && b >= 150;
+
+function isTeamScreenFrame(frame: Buffer): boolean {
+  let beige = 0;
+  let purple = 0;
+  for (let i = 0; i < SCAN_W * SCAN_H; i++) {
+    const o = i * 3;
+    const r = frame[o];
+    const g = frame[o + 1];
+    const b = frame[o + 2];
+    if (isTeamScreenPixel(r, g, b)) beige++;
+    if (isTeamCardPixel(r, g, b)) purple++;
+  }
+  const total = SCAN_W * SCAN_H;
+  return beige / total >= TEAM_SCREEN_BEIGE_MIN && purple / total >= TEAM_SCREEN_PURPLE_MIN;
+}
+
+/** Decodifica um print já salvo em 320x180 para revalidar antes de aceitar. */
+async function readFrameForCheck(path: string): Promise<Buffer | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      ffmpegPath as string,
+      ['-i', path, '-frames:v', '1', '-vf', `scale=${SCAN_W}:${SCAN_H}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+      { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer' }
+    );
+    const frame = stdout as unknown as Buffer;
+    return frame.length >= SCAN_W * SCAN_H * 3 ? frame : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Instante em que uma aba da tela do time apareceu. */
+export interface TeamScreenHit {
+  tab: TeamTab;
+  t: number;
+}
+
+/**
+ * Procura a tela do time nos primeiros minutos do vídeo (vídeos SEM nenhuma
+ * referência na descrição, onde o código de réplica só existe no print).
+ *
+ * A amostragem é barata (1 frame a cada 20s, 360p) e para assim que encontra
+ * as duas abas. Devolve vazio quando o vídeo não mostra a tela nesse trecho —
+ * o chamador registra o "miss" para não repetir a busca por alguns dias.
+ */
+export async function findTeamScreenHits(
+  videoId: string,
+  endSeconds = ORPHAN_PROBE_END_S
+): Promise<TeamScreenHit[]> {
+  const streamUrl = await getStreamUrl(videoId, 'scan');
+  const hits: TeamScreenHit[] = [];
+  const deadline = Date.now() + ORPHAN_PROBE_MAX_MS;
+  for (let t = ORPHAN_PROBE_STEP_S; t <= endSeconds; t += ORPHAN_PROBE_STEP_S) {
+    if (Date.now() >= deadline) break;
+    const frame = await grabFrame(streamUrl, t);
+    if (!frame) continue;
+    if (!isTeamScreenFrame(frame)) continue;
+    const tab = classifyFrame(frame, 0);
+    if (!tab) continue;
+    if (process.env.DEBUG_FRAMES) console.log(`[orphan] ${videoId} t=${t}s → ${tab}`);
+    if (!hits.some(hit => hit.tab === tab)) hits.push({ tab, t });
+    if (hits.length === TABS.length) break;
+  }
+  return hits;
+}
+
+/**
+ * Baixa os prints das abas nos MESMOS instantes em que o probe as encontrou.
+ * Sem varredura densa: o alvo já foi validado (aba verde + fundo bege), e um
+ * vídeo sem referência tem no máximo um time para exibir.
+ */
+export async function extractOrphanTeamFrames(
+  videoId: string,
+  hits: TeamScreenHit[]
+): Promise<string[]> {
+  if (!ffmpegPath) throw new Error('ffmpeg-static não encontrado.');
+  mkdirSync(FRAMES_DIR, { recursive: true });
+
+  const pathFor = (tab: TeamTab) => resolve(FRAMES_DIR, frameFileName(videoId, 0, tab, false));
+  // Prints antigos no disco só valem se ainda forem a tela do time.
+  for (const hit of hits) {
+    const existing = pathFor(hit.tab);
+    if (!existsSync(existing)) continue;
+    const saved = await readFrameForCheck(existing);
+    if (!saved || !isTeamScreenFrame(saved)) rmSync(existing, { force: true });
+  }
+  const missing = hits.filter(hit => !existsSync(pathFor(hit.tab)));
+  if (missing.length > 0) {
+    const streamUrl = await getStreamUrl(videoId, 'extract');
+    for (const hit of missing) {
+      const outPath = pathFor(hit.tab);
+      for (let attempt = 0; attempt < MAX_TRIES_PER_TAB; attempt++) {
+        try {
+          await extractFrame(
+            streamUrl,
+            hit.t + attempt * SCAN_STEP_S,
+            outPath
+          );
+          // O frame extraído do stream de 720p pode cair alguns segundos
+          // deslocado em relação ao da sonda: só aceita se ainda for a tela
+          // do time (bege + cards roxos).
+          const saved = await readFrameForCheck(outPath);
+          if (saved && isTeamScreenFrame(saved)) break;
+          rmSync(outPath, { force: true });
+        } catch {
+          rmSync(outPath, { force: true });
+          // tenta o instante vizinho
+        }
+      }
+    }
+  }
+
+  return TABS.filter(
+    tab => hits.some(hit => hit.tab === tab) && existsSync(pathFor(tab))
+  ).map(tab => `/frames/${frameFileName(videoId, 0, tab, false)}`);
 }
 
 /**
