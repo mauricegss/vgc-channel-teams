@@ -71,6 +71,37 @@ export const formatDate = (iso: string): string => {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
 };
 
+/** Rótulo completo do print a partir do nome do arquivo (Moves & More / Stats). */
+export const frameLabel = (url: string): string => {
+  if (url.includes('-moves')) return 'Moves & More';
+  if (url.includes('-stats')) return 'Stats';
+  return 'Print do time';
+};
+
+/** Rótulo curto do print, para overlays de miniatura. */
+export const frameShortLabel = (url: string): string => {
+  if (url.includes('-moves')) return 'Moves';
+  if (url.includes('-stats')) return 'Stats';
+  return 'Print';
+};
+
+/** "há 5 min", "há 2 h", "há 3 d" — para status de sincronização. */
+export const formatRelative = (iso?: string): string => {
+  if (!iso) return 'nunca';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'nunca';
+  const diff = Date.now() - date.getTime();
+  if (diff < 0) return 'agora';
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 1) return 'agora mesmo';
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `há ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `há ${days} d`;
+  return formatDate(iso);
+};
+
 export const formatDateTime = (iso?: string): string => {
   if (!iso) return 'nunca';
   const date = new Date(iso);

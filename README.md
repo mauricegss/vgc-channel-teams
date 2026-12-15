@@ -1,7 +1,7 @@
 # 🎮 VGC Channel Teams
 
 Ferramenta que **extrai times de Pokémon VGC das descrições de vídeos do YouTube** e exibe em
-dois painéis: o **feed de times novos** (esquerda) e os **favoritos** (direita).
+uma topbar com duas visões: o **feed de times novos** e os **favoritos**.
 
 ## 🔧 Como funciona a pipeline
 
@@ -25,11 +25,12 @@ Extração da descrição (sem assumir formato fixo — cada canal escreve do se
 Baixa e parseia os PokéPastes novos → salva (Upstash Redis em produção / arquivo local em dev)
         │
         ▼
-Painel "Feed de times novos" — ★ favorita para o painel da direita
+Painel "Feed de times novos" — ★ favorita para a visão "Favoritos" na topbar
 ```
 
-**Informações exibidas em cada card:** time completo (ícones + modal com EVs/golpes/natureza),
-nome do canal, data do vídeo, código de réplica e link do vídeo.
+**Informações exibidas em cada linha:** time completo (ícones + modal com EVs/golpes/natureza),
+nome do canal, data do vídeo, código de réplica e link do vídeo. Feed e favoritos são listas
+compactas com rolagem própria — a página em si não rola.
 
 ## 📁 Estrutura
 
@@ -50,8 +51,9 @@ api/
   favorites.ts   ← GET/POST/DELETE favoritos
   sync.ts        ← GET (cron do Vercel) / POST (botão manual)
 src/
-  App.tsx        ← layout: [Feed | Canais | Favoritos]
-  components/    ← TeamPanel, TeamCard, TeamDetailModal, PokemonCard, ChannelManager, PokemonIcon
+  App.tsx        ← layout: topbar + feed (esquerda) + favoritos (direita)
+  components/    ← TopBar, TeamList, TeamRow, VideoGroupCard, TeamDetailModal,
+                   PokemonCard, ChannelsMenu, PokemonIcon
 scripts/
   local-server.ts   ← servidor de API local (npm run dev:api)
   dry-run.ts        ← testa a pipeline sem subir nada (npm run dry-run)
@@ -109,7 +111,7 @@ export const DEEP_FETCH_CONFIG = {
 Nem todo vídeo tem PokéPaste na descrição. Nesses casos, o app **acha as telas do time no
 próprio vídeo** e guarda os 2 prints — 100% grátis, sem API paga e sem cota.
 
-A tela é a **“Replicate This Battle Team?”** (Pokémon Scarlet/Violet), que tem **2 abas**:
+A tela é a **“Replicate This Battle Team?”** (Pokémon Champions), que tem **2 abas**:
 
 ```
 [ Moves & More ] [ Stats ]     ← a aba ATIVA fica verde
@@ -138,13 +140,14 @@ Como funciona (`lib/videoframes.ts`):
 6. compilações com times “inconsistentes” (uns com 2 abas, outros com 1) são varridas de
    novo para completar o que faltou; se mesmo assim a aba não aparecer, espera 7 dias.
 
-O card ganha o selo `🖼️ 2` e o modal mostra **Moves & More** e **Stats** lado a lado
-(com link para abrir em tamanho cheio). Se o vídeo mostrar só uma das abas, o time fica
-com 1 print. Se nenhuma aparecer, o time fica só com o código de réplica.
+A linha mostra as miniaturas dos prints e o modal exibe **Moves & More** e **Stats** em
+largura total, grandes e ampliáveis (clique para abrir em tamanho cheio). Se o vídeo
+mostrar só uma das abas, o time fica com 1 print. Se nenhuma aparecer, o time fica só
+com o código de réplica.
 
 **Vídeo com vários times:** cada código de réplica recebe o par de prints do **seu**
 capítulo/time (o app casa a ordem dos códigos na descrição com a ordem dos capítulos).
-Assim um vídeo de “10 times” gera 10 cards, cada um com a tela do time certo.
+Assim um vídeo de “10 times” gera 10 times, cada um com a tela do time certo.
 
 > A varredura é por amostragem (seek direto em pontos do capítulo), não baixa o vídeo
 > inteiro: cada vídeo gasta ~30–60s de rede. A varredura densa só roda quando falta uma
@@ -153,9 +156,9 @@ Assim um vídeo de “10 times” gera 10 cards, cada um com a tela do time cert
 > para esse teto. O restante entra nos syncs seguintes.
 > Vídeos onde as telas não apareceram ficam registrados por 7 dias antes de nova tentativa.
 
-O modal segue o layout do **VGC Roster**: grade dos 6 cards (item, habilidade, natureza
-colorida nos EVs rose/azul, movimentos 2×2) à esquerda quando há PokéPaste; prints das abas
-à direita quando não há.
+O modal mostra a composição em **largura total** (grade dos 6 cards com item, habilidade,
+natureza colorida nos EVs e movimentos 2×2) quando há PokéPaste; sem paste, os prints das
+abas ocupam a largura toda, lado a lado. Nunca sobra uma coluna vazia ao lado.
 
 ## 🧪 Testando localmente (sem Upstash, sem Vercel)
 
@@ -205,7 +208,7 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
 ## ⚠️ Limitações conhecidas
 
 - **Código de réplica sem PokéPaste** não vira composição automática (não existe API
-  pública para resolver código → time). O card fica com o código + os prints das 2 abas
+  pública para resolver código → time). A linha fica com o código + os prints das 2 abas
   extraídos do vídeo (`Moves & More` e `Stats`).
 - **Vídeo sem as telas** (criador não mostrou o time na tela): o time fica só com o código
   de réplica, sem prints.

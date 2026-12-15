@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Channel, ReceivedTeam, SyncMeta } from './types';
-import TeamPanel from './components/TeamPanel';
-import ChannelManager from './components/ChannelManager';
+import TopBar from './components/TopBar';
+import TeamList from './components/TeamList';
 import TeamDetailModal from './components/TeamDetailModal';
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutos
+
+/**
+ * Cada sync varre no máximo 3 vídeos novos (limite do servidor, para não
+ * estourar timeout). A interface encadeia rodadas automaticamente enquanto
+ * houver prints na fila — um clique resolve tudo, carregando aos poucos.
+ */
+const MAX_SYNC_ROUNDS = 20;
+const SYNC_ROUND_DELAY_MS = 800;
+
+const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
 
 /**
  * Lê a resposta da API. Com a API fora do ar o proxy do Vite devolve um
@@ -27,6 +38,45 @@ async function readJson<T>(res: Response): Promise<T> {
   }
 }
 
+interface NoticeProps {
+  tone: 'error' | 'success';
+  onClose: () => void;
+  children: ReactNode;
+}
+
+const Notice = ({ tone, onClose, children }: NoticeProps) => {
+  const styles =
+    tone === 'error'
+      ? 'border-red-900/60 bg-red-950/95 text-red-300'
+      : 'border-emerald-900/60 bg-emerald-950/95 text-emerald-300';
+
+  return (
+    <div
+      className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] shadow-2xl backdrop-blur ${styles}`}
+    >
+      <span aria-hidden="true" className="mt-px shrink-0">
+        {tone === 'error' ? '⚠' : '✓'}
+      </span>
+      <div className="min-w-0 flex-1 leading-relaxed">{children}</div>
+      <button
+        type="button"
+        onClick={onClose}
+        className="shrink-0 cursor-pointer rounded px-0.5 text-current opacity-60 transition-opacity hover:opacity-100"
+        aria-label="Fechar aviso"
+      >
+        ✕
+      </button>
+    </div>
+  );
+};
+
+const PanelHeader = ({ title, count }: { title: string; count: number }) => (
+  <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-800/60 px-3">
+    <h2 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">{title}</h2>
+    <span className="text-[10px] tabular-nums text-slate-600">{count}</span>
+  </div>
+);
+
 function App() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [teams, setTeams] = useState<ReceivedTeam[]>([]);
@@ -37,11 +87,9 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [viewingTeam, setViewingTeam] = useState<ReceivedTeam | null>(null);
+  const [showFavorites, setShowFavorites] = useState(false);
 
-  const favoriteIds = useMemo(
-    () => new Set(favorites.map(fav => fav.id)),
-    [favorites]
-  );
+  const favoriteIds = useMemo(() => new Set(favorites.map(fav => fav.id)), [favorites]);
 
   const refresh = useCallback(async () => {
     try {
@@ -88,25 +136,66 @@ function App() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  // Avisos de sucesso somem sozinhos; erros ficam até o usuário fechar.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 7000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  // Fecha a gaveta de favoritos no Esc.
+  useEffect(() => {
+    if (!showFavorites) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowFavorites(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [showFavorites]);
+
   const runSync = useCallback(async () => {
     setSyncing(true);
     setError(null);
     setNotice(null);
+    let added = 0;
+    let total = 0;
     try {
-      const res = await fetch('/api/sync', { method: 'POST' });
-      const data = await readJson<{
-        added?: number;
-        total?: number;
-        locked?: boolean;
-        error?: string;
-      }>(res);
-      if (!res.ok && !data.locked) throw new Error(data.error ?? 'Falha na sincronização.');
-      setNotice(
-        data.locked
-          ? 'Já existe uma sincronização em andamento — tente de novo em instantes.'
-          : `Sincronizado: +${data.added ?? 0} time(s) novo(s), ${data.total ?? 0} no feed.`
-      );
-      await refresh();
+      for (let round = 1; round <= MAX_SYNC_ROUNDS; round++) {
+        const res = await fetch('/api/sync', { method: 'POST' });
+        const data = await readJson<{
+          added?: number;
+          total?: number;
+          pending?: number;
+          locked?: boolean;
+          error?: string;
+        }>(res);
+        if (!res.ok && !data.locked) throw new Error(data.error ?? 'Falha na sincronização.');
+        if (data.locked) {
+          setNotice(
+            'Já existe uma sincronização em andamento — os prints pendentes continuam na fila.'
+          );
+          break;
+        }
+
+        added += data.added ?? 0;
+        total = data.total ?? total;
+        const pending = data.pending ?? 0;
+        // Atualiza a cada rodada: os prints aparecem no feed conforme chegam.
+        await refresh();
+
+        if (pending === 0) {
+          setNotice(`Sincronizado: +${added} time(s) novo(s), ${total} no feed.`);
+          break;
+        }
+        if (round === MAX_SYNC_ROUNDS) {
+          setNotice(
+            `Sincronizado parcialmente: ${pending} vídeo(s) ainda na fila — clique em sync para continuar.`
+          );
+          break;
+        }
+        setNotice(`Buscando prints que faltam… ${pending} vídeo(s) na fila.`);
+        await wait(SYNC_ROUND_DELAY_MS);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro na sincronização.');
     } finally {
@@ -144,29 +233,32 @@ function App() {
     [runSync]
   );
 
-  const removeChannel = useCallback(async (id: string) => {
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch(`/api/channels?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      const data = await readJson<{
-        channels?: Channel[];
-        removedTeams?: number;
-        error?: string;
-      }>(res);
-      if (!res.ok) throw new Error(data.error ?? 'Falha ao remover o canal.');
-      setChannels(data.channels ?? []);
-      const removed = data.removedTeams ?? 0;
-      setNotice(
-        removed > 0
-          ? `Canal removido — ${removed} time(s) dele saíram do feed (favoritos mantidos).`
-          : 'Canal removido.'
-      );
-      await refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao remover o canal.');
-    }
-  }, [refresh]);
+  const removeChannel = useCallback(
+    async (id: string) => {
+      setError(null);
+      setNotice(null);
+      try {
+        const res = await fetch(`/api/channels?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const data = await readJson<{
+          channels?: Channel[];
+          removedTeams?: number;
+          error?: string;
+        }>(res);
+        if (!res.ok) throw new Error(data.error ?? 'Falha ao remover o canal.');
+        setChannels(data.channels ?? []);
+        const removed = data.removedTeams ?? 0;
+        setNotice(
+          removed > 0
+            ? `Canal removido — ${removed} time(s) dele saíram do feed (favoritos mantidos).`
+            : 'Canal removido.'
+        );
+        await refresh();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Erro ao remover o canal.');
+      }
+    },
+    [refresh]
+  );
 
   const toggleFavorite = useCallback(
     async (team: ReceivedTeam) => {
@@ -191,91 +283,116 @@ function App() {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Painel esquerdo: feed de times novos */}
-      <TeamPanel
-        variant="feed"
-        teams={teams}
-        loading={loading}
-        favoriteIds={favoriteIds}
-        onSelect={setViewingTeam}
-        onToggleFavorite={toggleFavorite}
+    <div className="flex h-dvh flex-col overflow-hidden">
+      <TopBar
+        favoriteCount={favorites.length}
+        channels={channels}
+        meta={meta}
+        syncing={syncing}
+        onAddChannel={addChannel}
+        onRemoveChannel={removeChannel}
+        onSync={runSync}
+        onOpenFavorites={() => setShowFavorites(true)}
       />
 
-      {/* Coluna central: canais + status */}
-      <main className="flex-1 min-w-0 overflow-y-auto custom-scrollbar">
-        <div className="max-w-2xl mx-auto px-5 py-6 space-y-5">
-          <header>
-            <h1 className="text-xl font-extrabold tracking-tight">
-              <span className="text-gradient">VGC Channel Teams</span>
-            </h1>
-            <p className="text-xs text-slate-500 mt-1">
-              Receba automaticamente os times publicados na descrição dos vídeos dos canais VGC
-              que você acompanha — via RSS + PokéPaste.
-            </p>
-          </header>
-
-          {error && (
-            <div className="rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-xs text-red-300">
-              ⚠ {error}
-              {error.includes('Redis') && (
-                <div className="mt-1 text-red-400/80">
-                  Configure as variáveis de ambiente do Upstash e use{' '}
-                  <code className="bg-red-950/60 px-1 rounded">vercel dev</code> ou faça deploy.
-                </div>
-              )}
-            </div>
-          )}
-
-          {notice && (
-            <div className="rounded-lg border border-emerald-900/60 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-300">
-              ✓ {notice}
-            </div>
-          )}
-
-          <ChannelManager
-            channels={channels}
-            meta={meta}
-            syncing={syncing}
-            onAdd={addChannel}
-            onRemove={removeChannel}
-            onSync={runSync}
-          />
-
-          {/* Como funciona */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4 text-[11px] text-slate-500 leading-relaxed">
-            <span className="font-semibold text-slate-400">Como funciona:</span> a cada sincronização
-            (manual ou via cron a cada hora) o app lê o feed RSS dos canais, procura na descrição
-            links <span className="text-sky-400">PokéPaste</span> e{' '}
-            <span className="text-indigo-300">códigos de réplica</span> — sem assumir um formato
-            fixo de descrição, já que cada canal escreve do seu jeito — baixa os pastes novos e
-            adiciona os times ao feed. Use <span className="text-amber-300">☆</span> para guardar
-            um time nos favoritos (direita).
-            <div className="mt-2 text-slate-600">
-              Janela de datas do feed e outros ajustes ficam em{' '}
-              <code className="bg-slate-900/70 px-1 rounded">lib/config.ts</code>. Código de réplica
-              sem PokéPaste fica no card com a flag “sem composição” (não existe API pública para
-              resolver código em time).
-            </div>
+      <main className="flex min-h-0 flex-1">
+        {/* Feed (coluna principal) */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <PanelHeader title="Feed de times" count={teams.length} />
+          <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+            <TeamList
+              variant="feed"
+              teams={teams}
+              loading={loading}
+              favoriteIds={favoriteIds}
+              hasChannels={channels.length > 0}
+              onSelect={setViewingTeam}
+              onToggleFavorite={toggleFavorite}
+            />
           </div>
+        </section>
 
-          <footer className="text-[10px] text-slate-700 pb-4">
-            vgc-channel-teams • atualiza a cada 5 min com o site aberto e a cada hora via cron
-          </footer>
-        </div>
+        {/* Favoritos (coluna direita, independente do feed) */}
+        <aside className="hidden min-h-0 w-[320px] shrink-0 flex-col border-l border-ink-800/70 bg-ink-900/30 lg:flex xl:w-[360px] 2xl:w-[400px]">
+          <PanelHeader title="Favoritos" count={favorites.length} />
+          <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+            <TeamList
+              variant="favorites"
+              teams={favorites}
+              loading={loading}
+              favoriteIds={favoriteIds}
+              hasChannels={channels.length > 0}
+              onSelect={setViewingTeam}
+              onToggleFavorite={toggleFavorite}
+            />
+          </div>
+        </aside>
       </main>
 
-      {/* Painel direito: favoritos */}
-      <TeamPanel
-        variant="favorites"
-        teams={favorites}
-        loading={loading}
-        favoriteIds={favoriteIds}
-        onSelect={setViewingTeam}
-        onToggleFavorite={toggleFavorite}
-      />
+      {/* Favoritos no mobile: gaveta à direita */}
+      {showFavorites && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm lg:hidden"
+          onClick={() => setShowFavorites(false)}
+        >
+          <div
+            className="absolute inset-y-0 right-0 flex w-[min(92vw,380px)] flex-col border-l border-ink-800 bg-ink-900 shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-800/70 px-3">
+              <h2 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                Favoritos <span className="ml-1 text-slate-600">{favorites.length}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowFavorites(false)}
+                className="grid h-7 w-7 cursor-pointer place-items-center rounded-md text-slate-500 transition-colors hover:bg-ink-800 hover:text-slate-200"
+                title="Fechar"
+                aria-label="Fechar favoritos"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+              <TeamList
+                variant="favorites"
+                teams={favorites}
+                loading={loading}
+                favoriteIds={favoriteIds}
+                hasChannels={channels.length > 0}
+                onSelect={team => {
+                  setShowFavorites(false);
+                  setViewingTeam(team);
+                }}
+                onToggleFavorite={toggleFavorite}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
-      {/* Modal de detalhe do time */}
+      {/* Avisos flutuantes — não empurram o conteúdo */}
+      {(error || notice) && (
+        <div className="pointer-events-none fixed bottom-3 right-3 z-[70] flex w-[min(92vw,360px)] flex-col gap-2">
+          {error && (
+            <Notice tone="error" onClose={() => setError(null)}>
+              {error}
+              {error.includes('Redis') && (
+                <div className="mt-1 text-red-400/80">
+                  Configure o Upstash e use{' '}
+                  <code className="rounded bg-red-950/60 px-1">vercel dev</code> ou faça deploy.
+                </div>
+              )}
+            </Notice>
+          )}
+          {notice && (
+            <Notice tone="success" onClose={() => setNotice(null)}>
+              {notice}
+            </Notice>
+          )}
+        </div>
+      )}
+
       {viewingTeam && (
         <TeamDetailModal
           team={viewingTeam}

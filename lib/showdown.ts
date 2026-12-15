@@ -62,7 +62,7 @@ const parseHeaderName = (raw: string): { name: string; nickname?: string } => {
 
 /**
  * Converte o texto Showdown de um PokéPaste no formato Pokemon do app.
- * Reaproveita a lógica do projeto vgc-team-space.
+ * Reaproveita a lógica do projeto vgc-my-teams.
  */
 export const parsePokepaste = (input: string): Pokemon[] => {
   return input

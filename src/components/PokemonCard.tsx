@@ -8,51 +8,47 @@ interface PokemonCardProps {
 const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const;
 
 /**
- * Card de um Pokémon — visual do VGC Roster Architect:
- * sprite + nome + item, barra Ab/Nat, grade de EVs colorida pela natureza
- * (rose = stat aumentado, blue = diminuído) e os 4 movimentos em 2×2.
+ * Card de um Pokémon — sprite + nome + item, barra Ab/Nat, grade de EVs
+ * colorida pela natureza (violeta = stat aumentado, azul = diminuído) e os
+ * 4 movimentos em 2×2.
  */
 const PokemonCard = ({ poke }: PokemonCardProps) => {
   const { plus, minus } = getNatureStatModifiers(poke.nature);
 
   return (
-    <div className="bg-slate-950/70 border border-slate-800/90 hover:border-slate-700 rounded-xl p-2.5 flex flex-col gap-2 shadow-sm transition-colors">
+    <div className="flex flex-col gap-2 rounded-xl border border-ink-700/70 bg-ink-850/80 p-3 transition-colors hover:border-ink-600">
       {/* Cabeçalho: sprite + nome + item */}
-      <div className="flex items-center gap-2">
-        <img
-          src={getPokeIcon(poke.name)}
-          alt={poke.name}
-          className="w-8 h-8 object-contain shrink-0 filter drop-shadow-md"
-          onError={e => {
-            e.currentTarget.src = 'https://r2.limitlesstcg.net/pokemon/gen9/unown.png';
-          }}
-        />
+      <div className="flex items-center gap-2.5">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-ink-700/60 bg-ink-950/60">
+          <img
+            src={getPokeIcon(poke.name)}
+            alt={poke.name}
+            className="h-8 w-8 object-contain drop-shadow-md"
+            onError={e => {
+              e.currentTarget.src = 'https://r2.limitlesstcg.net/pokemon/gen9/unown.png';
+            }}
+          />
+        </div>
         <div className="min-w-0 flex-1">
-          <div className="font-bold text-xs text-slate-100 truncate leading-tight">
+          <div className="truncate font-display text-[13px] font-bold leading-tight text-slate-100">
             {poke.name || '???'}
-            {poke.nickname && (
-              <span className="text-slate-400 font-normal"> “{poke.nickname}”</span>
-            )}
+            {poke.nickname && <span className="font-normal text-slate-400"> “{poke.nickname}”</span>}
           </div>
-          <div className="text-[10px] text-amber-300/90 font-medium truncate leading-tight">
+          <div className="truncate text-[11px] font-medium leading-tight text-amber-300/90">
             {poke.item ? `@ ${poke.item}` : 'Sem item'}
           </div>
         </div>
       </div>
 
       {/* Habilidade & Natureza */}
-      <div className="grid grid-cols-2 gap-1 bg-slate-900/90 rounded-lg px-2 py-1 border border-slate-800/60 text-[9px]">
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-ink-700/60 bg-ink-900/80 px-2 py-1 text-[10px]">
         <div className="min-w-0 truncate">
-          <span className="text-[8px] uppercase tracking-wider font-bold text-slate-500 mr-1">
-            Ab:
-          </span>
-          <span className="text-slate-300 font-medium">{poke.ability || '-'}</span>
+          <span className="mr-1 text-[8px] font-bold uppercase tracking-wider text-slate-500">Ab:</span>
+          <span className="font-medium text-slate-300">{poke.ability || '-'}</span>
         </div>
         <div className="min-w-0 truncate text-right">
-          <span className="text-[8px] uppercase tracking-wider font-bold text-slate-500 mr-1">
-            Nat:
-          </span>
-          <span className="text-indigo-300 font-medium">{displayNatureName(poke.nature)}</span>
+          <span className="mr-1 text-[8px] font-bold uppercase tracking-wider text-slate-500">Nat:</span>
+          <span className="font-medium text-indigo-300">{displayNatureName(poke.nature)}</span>
         </div>
       </div>
 
@@ -65,27 +61,27 @@ const PokemonCard = ({ poke }: PokemonCardProps) => {
           return (
             <div
               key={stat}
-              className={`rounded-md py-1 px-0.5 text-center border ${
+              className={`rounded-md border px-0.5 py-1 text-center ${
                 isPlus
-                  ? 'bg-rose-950/40 border-rose-700/60'
+                  ? 'border-violet-700/60 bg-violet-950/40'
                   : isMinus
-                    ? 'bg-blue-950/40 border-blue-700/60'
+                    ? 'border-blue-700/60 bg-blue-950/40'
                     : val > 0
-                      ? 'bg-slate-900/90 border-slate-700/70'
-                      : 'bg-slate-900/40 border-slate-800/40'
+                      ? 'border-ink-600/80 bg-ink-900/90'
+                      : 'border-ink-700/40 bg-ink-900/40'
               }`}
             >
               <div
-                className={`text-[7px] uppercase font-bold leading-none ${
-                  isPlus ? 'text-rose-400' : isMinus ? 'text-blue-400' : 'text-slate-500'
+                className={`text-[7px] font-bold uppercase leading-none ${
+                  isPlus ? 'text-violet-400' : isMinus ? 'text-blue-400' : 'text-slate-500'
                 }`}
               >
                 {stat}
               </div>
               <div
-                className={`text-[9px] font-mono leading-tight mt-0.5 font-bold ${
+                className={`mt-0.5 font-mono text-[10px] font-bold leading-tight ${
                   isPlus
-                    ? 'text-rose-300'
+                    ? 'text-violet-300'
                     : isMinus
                       ? 'text-blue-300'
                       : val > 0
@@ -102,12 +98,12 @@ const PokemonCard = ({ poke }: PokemonCardProps) => {
       </div>
 
       {/* Movimentos — grade 2×2 */}
-      <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-800/60">
+      <div className="grid grid-cols-2 gap-1 border-t border-ink-700/60 pt-1.5">
         {[0, 1, 2, 3].map(slot => (
           <div
             key={slot}
             title={poke.moves[slot] || ''}
-            className="bg-slate-900/90 border border-slate-800/80 rounded px-1.5 py-0.5 text-[9px] text-slate-200 font-medium truncate text-center"
+            className="truncate rounded border border-ink-700/70 bg-ink-900/80 px-1.5 py-1 text-center text-[10px] font-medium text-slate-200"
           >
             {poke.moves[slot] || '-'}
           </div>

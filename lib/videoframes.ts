@@ -3,7 +3,7 @@
  * sem API paga e sem limite de cota.
  *
  * Nos vídeos SEM PokéPaste, o criador mostra a tela
- * "Replicate This Battle Team?" ( Scarlet/Violet ) com DUAS abas:
+ * "Replicate This Battle Team?" ( Champions ) com DUAS abas:
  *
  *     [ Moves & More ] [ Stats ]      ← a aba ATIVA fica VERDE
  *

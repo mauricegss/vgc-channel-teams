@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { ReceivedTeam } from '../types';
 import PokemonCard from './PokemonCard';
-import { formatDate } from '../utils';
+import { formatDate, frameLabel } from '../utils';
 
 interface TeamDetailModalProps {
   team: ReceivedTeam;
@@ -10,30 +11,52 @@ interface TeamDetailModalProps {
   onToggleFavorite: (team: ReceivedTeam) => void;
 }
 
-/** Rótulo amigável do print a partir do nome do arquivo (moves/stats). */
-function imageLabel(url: string): string {
-  if (url.includes('-moves')) return 'Moves & More';
-  if (url.includes('-stats')) return 'Stats';
-  return 'Print do time';
+interface SectionHeadProps {
+  title: string;
+  hint?: string;
+  right?: ReactNode;
 }
 
-/**
- * Detalhes do time — layout do VGC Roster Architect:
- *  esquerda = grade de cards dos Pokémon (spreads, natureza, moves), quando há
- *             PokéPaste na descrição;
- *  direita  = prints das 2 abas da tela "Replicate This Battle Team?"
- *             (Moves & More + Stats) extraídos do vídeo, quando não há.
- */
-const TeamDetailModal = ({
-  team,
-  isFavorite,
-  onClose,
-  onToggleFavorite,
-}: TeamDetailModalProps) => {
-  const [copiedCode, setCopiedCode] = useState(false);
+const SectionHead = ({ title, hint, right }: SectionHeadProps) => (
+  <div className="mb-2.5 flex items-end justify-between gap-3">
+    <div>
+      <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{title}</h3>
+      {hint && <p className="mt-0.5 text-[11px] text-slate-600">{hint}</p>}
+    </div>
+    {right}
+  </div>
+);
 
-  const hasPasteLink = Boolean(team.pokepasteUrl);
-  const hasImages = Boolean(team.teamImages && team.teamImages.length > 0);
+/**
+ * Detalhes do time.
+ *
+ * O layout mostra só o que existe de fato: composição em largura total quando
+ * há PokéPaste; prints em largura total, lado a lado e ampliáveis, quando o
+ * vídeo não tinha paste. Assim nenhum dos dois lados fica vazio por causa do
+ * formato do time.
+ */
+const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDetailModalProps) => {
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [zoom, setZoom] = useState<string | null>(null);
+
+  const hasTeam = team.team.length > 0;
+  const images = team.teamImages ?? [];
+  const hasImages = images.length > 0;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (zoom) setZoom(null);
+      else onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [onClose, zoom]);
 
   const copyCode = async () => {
     if (!team.rentalCode) return;
@@ -48,179 +71,224 @@ const TeamDetailModal = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/80 p-0 backdrop-blur-md sm:p-6"
       onClick={onClose}
     >
       <div
-        className="glass bg-slate-900/95 border border-slate-700/60 rounded-2xl w-full max-w-6xl max-h-[92vh] overflow-y-auto custom-scrollbar p-5 shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Detalhes do time: ${team.videoTitle}`}
+        className="glass relative mx-auto w-full max-w-6xl overflow-hidden rounded-none border-ink-700/70 bg-ink-900/95 shadow-2xl sm:rounded-2xl"
         onClick={e => e.stopPropagation()}
       >
         {/* Cabeçalho */}
-        <div className="flex items-start justify-between gap-3 mb-1">
-          <h3 className="font-bold text-slate-100 text-sm leading-snug line-clamp-2">
-            📋 {team.videoTitle}
-          </h3>
-          <button
-            onClick={onClose}
-            className="text-slate-500 hover:text-slate-200 text-lg leading-none shrink-0 cursor-pointer"
-            title="Fechar"
-          >
+        <div className="sticky top-0 z-10 flex items-start gap-3 border-b border-ink-700/60 bg-ink-900/95 px-4 py-3.5 backdrop-blur-xl sm:px-5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              <span className="text-slate-300">{team.channelName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDate(team.publishedAt)}</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href={team.videoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-400 transition-colors hover:text-sky-300 hover:underline"
+              >
+                ver vídeo ↗
+              </a>
+            </div>
+            <h2 className="mt-1 font-display text-sm font-bold leading-snug text-slate-100 sm:text-base">
+              {team.videoTitle}
+            </h2>
+          </div>
+          <button onClick={onClose} className="icon-btn" title="Fechar (Esc)" aria-label="Fechar">
             ✕
           </button>
         </div>
 
-        <div className="text-[11px] text-slate-500 mb-3">
-          {team.channelName} • {formatDate(team.publishedAt)} •{' '}
-          <a
-            href={team.videoUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="text-sky-400 hover:underline"
-          >
-            ver vídeo ↗
-          </a>
-        </div>
-
-        {/* Chips de metadados */}
-        <div className="flex items-center gap-2 flex-wrap mb-4">
-          {team.rentalCode && (
-            <button
-              onClick={copyCode}
-              className="text-xs font-mono text-indigo-300 bg-indigo-900/40 border border-indigo-800/50 px-2 py-1 rounded hover:bg-indigo-900/70 transition-colors cursor-pointer select-all"
-              title="Clique para copiar o código de rental"
-            >
-              {copiedCode ? '✓ copiado!' : `🎮 ${team.rentalCode}`}
-            </button>
-          )}
-          {hasPasteLink && (
-            <a
-              href={team.pokepasteUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-sky-300 bg-sky-950/70 border border-sky-900/60 px-2 py-1 rounded hover:bg-sky-900/50 transition-colors"
-            >
-              PokéPaste ↗
-            </a>
-          )}
-          {team.pokepasteAuthor && (
-            <span className="text-xs text-slate-400 bg-slate-800/70 border border-slate-700 px-2 py-1 rounded">
-              por {team.pokepasteAuthor}
-            </span>
-          )}
-          {team.creatorUrl && (
-            <a
-              href={team.creatorUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-violet-300 bg-violet-950/60 border border-violet-900/60 px-2 py-1 rounded hover:bg-violet-900/50 transition-colors"
-            >
-              Criador da equipe ↗
-            </a>
-          )}
-          <button
-            onClick={() => onToggleFavorite(team)}
-            className={`text-xs px-2 py-1 rounded border transition-colors cursor-pointer ${
-              isFavorite
-                ? 'text-amber-300 bg-amber-950/60 border-amber-900/60 hover:bg-amber-900/50'
-                : 'text-slate-400 bg-slate-800/70 border-slate-700 hover:bg-slate-700/70'
-            }`}
-          >
-            {isFavorite ? '⭐ Favoritado' : '☆ Favoritar'}
-          </button>
-        </div>
-
-        {/* Corpo: cards à esquerda / prints à direita */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_420px] gap-4">
-          {/* --- Esquerda: grade dos Pokémon (PokéPaste) --- */}
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500">
-                Time
-              </span>
-              {team.team.length > 0 && (
-                <span
-                  className={`text-[10px] font-bold px-1.5 py-[2px] rounded border ${
-                    team.team.length === 6
-                      ? 'text-emerald-400 bg-emerald-950/40 border-emerald-700/50'
-                      : 'text-amber-400 bg-amber-950/40 border-amber-700/50'
-                  }`}
-                >
-                  {team.team.length === 6 ? '✓ 6/6' : `⚠ ${team.team.length}/6`}
+        <div className="space-y-5 p-4 sm:p-5">
+          {/* Metadados / ações */}
+          <div className="flex flex-wrap items-center gap-2">
+            {team.rentalCode && (
+              <button
+                onClick={() => void copyCode()}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-indigo-800/50 bg-indigo-950/40 px-2.5 py-1.5 font-mono text-xs text-indigo-200 transition-colors hover:border-indigo-700/70 hover:bg-indigo-900/50"
+                title="Clique para copiar o código de réplica"
+              >
+                <span className="font-sans text-[8px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                  código
                 </span>
-              )}
-            </div>
+                {copiedCode ? 'copiado ✓' : team.rentalCode}
+              </button>
+            )}
 
-            {team.team.length === 0 ? (
-              <div className="text-center text-xs text-slate-500 py-10 leading-relaxed border border-dashed border-slate-800 rounded-xl px-4">
-                Este vídeo não tinha PokéPaste na descrição — o time está nos prints
-                ao lado (abas Moves & More e Stats).
-                {team.rentalCode && (
-                  <>
-                    <br />
-                    Código de réplica:{' '}
-                    <span className="font-mono text-indigo-300 select-all">{team.rentalCode}</span>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+            {team.pokepasteUrl && (
+              <a
+                href={team.pokepasteUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-800/50 bg-sky-950/40 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition-colors hover:border-sky-700/70 hover:bg-sky-900/50"
+              >
+                PokéPaste ↗
+              </a>
+            )}
+
+            {team.pokepasteAuthor && (
+              <span className="rounded-lg border border-ink-700/70 bg-ink-800/70 px-2.5 py-1.5 text-xs text-slate-400">
+                por {team.pokepasteAuthor}
+              </span>
+            )}
+
+            {team.creatorUrl && (
+              <a
+                href={team.creatorUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-violet-900/60 bg-violet-950/40 px-2.5 py-1.5 text-xs font-medium text-violet-300 transition-colors hover:border-violet-800/70 hover:bg-violet-900/40"
+              >
+                Criador do time ↗
+              </a>
+            )}
+
+            <button
+              onClick={() => onToggleFavorite(team)}
+              aria-pressed={isFavorite}
+              className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                isFavorite
+                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                  : 'border-ink-600/70 bg-ink-800/70 text-slate-300 hover:border-amber-300/40 hover:text-amber-300'
+              }`}
+            >
+              {isFavorite ? '★ Favoritado' : '☆ Favoritar'}
+            </button>
+          </div>
+
+          {/* Composição (PokéPaste) — largura total, sem coluna vazia ao lado */}
+          {hasTeam && (
+            <section>
+              <SectionHead
+                title="Composição do time"
+                hint="EVs, natureza e moves extraídos do PokéPaste"
+                right={
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                      team.team.length === 6
+                        ? 'bg-emerald-950/50 text-emerald-400'
+                        : 'bg-amber-950/50 text-amber-400'
+                    }`}
+                  >
+                    {team.team.length === 6 ? '✓ 6/6' : `⚠ ${team.team.length}/6`}
+                  </span>
+                }
+              />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
                 {team.team.map((poke, i) => (
                   <PokemonCard key={`${poke.name}-${i}`} poke={poke} />
                 ))}
               </div>
-            )}
-          </div>
+            </section>
+          )}
 
-          {/* --- Direita: prints das 2 abas --- */}
-          <div className="space-y-3">
-            {hasImages ? (
-              <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5">
-                <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500 mb-2">
-                  🖼️ Prints do time (extraídos do vídeo)
-                </div>
-                <div className="grid grid-cols-1 gap-2">
-                  {team.teamImages?.map(url => (
-                    <a
-                      key={url}
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Abrir em tamanho cheio"
-                      className="block group"
+          {/* Prints do vídeo — lado a lado, grandes e ampliáveis */}
+          {hasImages && (
+            <section>
+              <SectionHead
+                title="Prints do time"
+                hint="Telas do jogo extraídas do vídeo — clique para ampliar"
+                right={
+                  <span className="rounded-md bg-ink-800/80 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                    {images.length} {images.length === 1 ? 'print' : 'prints'}
+                  </span>
+                }
+              />
+              <div className={`grid gap-3 ${images.length > 1 ? 'md:grid-cols-2' : 'max-w-3xl'}`}>
+                {images.map(url => (
+                  <figure
+                    key={url}
+                    className="overflow-hidden rounded-xl border border-ink-700/80 bg-ink-950"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-ink-700/60 bg-ink-900/60 px-3 py-1.5">
+                      <figcaption className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                        {frameLabel(url)}
+                      </figcaption>
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[10px] text-slate-500 transition-colors hover:text-sky-300"
+                      >
+                        abrir ↗
+                      </a>
+                    </div>
+                    <button
+                      onClick={() => setZoom(url)}
+                      className="block w-full cursor-zoom-in bg-black"
+                      title="Ampliar print"
                     >
-                      <div className="text-[9px] uppercase tracking-wider text-slate-500 mb-1 group-hover:text-slate-300">
-                        {imageLabel(url)}
-                      </div>
                       <img
                         src={url}
-                        alt={`Print ${imageLabel(url)}`}
+                        alt={`Print ${frameLabel(url)}`}
                         loading="lazy"
-                        className="w-full aspect-video object-cover rounded border border-slate-800 group-hover:border-slate-600 transition-colors bg-slate-900"
-                        onError={e => {
-                          // print indisponível (ex.: arquivo apagado) — remove o quadro
-                          e.currentTarget.parentElement?.remove();
-                        }}
+                        className="w-full object-contain"
                       />
-                    </a>
-                  ))}
-                </div>
+                    </button>
+                  </figure>
+                ))}
               </div>
-            ) : (
-              <div className="text-center text-xs text-slate-500 py-10 leading-relaxed border border-dashed border-slate-800 rounded-xl px-4">
-                {hasPasteLink
-                  ? 'Este time tem PokéPaste — veja a composição à esquerda.'
-                  : 'As telas do time não apareceram neste vídeo (o criador pode ter mostrado só parte do time).'}
-              </div>
-            )}
+            </section>
+          )}
 
-            {team.creatorUrl && (
-              <p className="text-[10px] text-slate-600 leading-relaxed">
-                As telas são do jogo (Pokémon Scarlet/Violet), tiradas do próprio vídeo.
-              </p>
-            )}
-          </div>
+          {/* Nenhum dado visual */}
+          {!hasTeam && !hasImages && (
+            <div className="rounded-xl border border-dashed border-ink-700/80 bg-ink-950/40 px-5 py-8 text-center text-xs leading-relaxed text-slate-500">
+              Este time não tem composição nem prints disponíveis.
+              {team.rentalCode ? (
+                <>
+                  <br />
+                  Use o código de réplica <span className="select-all font-mono text-indigo-300">{team.rentalCode}</span>{' '}
+                  no jogo para carregá-lo.
+                </>
+              ) : (
+                <> O vídeo não mostrou as telas do time.</>
+              )}
+            </div>
+          )}
+
+          {hasImages && (
+            <p className="text-[10px] leading-relaxed text-slate-600">
+              As telas são do jogo (Pokémon Champions), capturadas do próprio vídeo. Clique em
+              um print para vê-lo em tamanho cheio.
+            </p>
+          )}
         </div>
       </div>
+
+      {/* Lightbox dos prints */}
+      {zoom && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/95 p-3 sm:p-8"
+          onClick={() => setZoom(null)}
+        >
+          <img
+            src={zoom}
+            alt={frameLabel(zoom)}
+            onClick={e => e.stopPropagation()}
+            className="max-h-full max-w-full rounded-lg border border-white/10 object-contain shadow-2xl"
+          />
+          <button
+            onClick={() => setZoom(null)}
+            className="icon-btn absolute right-4 top-4"
+            title="Fechar (Esc)"
+            aria-label="Fechar print"
+          >
+            ✕
+          </button>
+          <span className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[10px] text-slate-400 backdrop-blur">
+            clique fora ou ESC para fechar
+          </span>
+        </div>
+      )}
     </div>
   );
 };
