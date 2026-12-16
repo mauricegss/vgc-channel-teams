@@ -20,6 +20,11 @@ import channelsHandler from '../api/channels';
 import teamsHandler from '../api/teams';
 import favoritesHandler from '../api/favorites';
 import syncHandler from '../api/sync';
+import loginHandler from '../api/auth/login';
+import registerHandler from '../api/auth/register';
+import logoutHandler from '../api/auth/logout';
+import meHandler from '../api/auth/me';
+import passwordHandler from '../api/auth/password';
 import type { ApiRequest, ApiResponse } from '../lib/http';
 
 const PORT = Number(process.env.API_PORT ?? 3001);
@@ -43,6 +48,11 @@ const routes: Record<string, Handler> = {
   '/api/teams': teamsHandler,
   '/api/favorites': favoritesHandler,
   '/api/sync': syncHandler,
+  '/api/auth/login': loginHandler,
+  '/api/auth/register': registerHandler,
+  '/api/auth/logout': logoutHandler,
+  '/api/auth/me': meHandler,
+  '/api/auth/password': passwordHandler,
 };
 
 /** Adapta o res nativo do Node à interface ApiResponse dos handlers. */
@@ -52,8 +62,12 @@ function adaptRes(res: ServerResponse): ApiResponse {
       res.statusCode = code;
       return apiRes;
     },
+    setHeader(name: string, value: string) {
+      res.setHeader(name, value);
+      return apiRes;
+    },
     json(body: unknown) {
-      if (!res.headersSent) {
+      if (!res.headersSent && !res.hasHeader('Content-Type')) {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
       }
       res.end(JSON.stringify(body));
@@ -118,6 +132,6 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`🚀 API local rodando em http://localhost:${PORT}`);
-  console.log('   Rotas: /api/channels · /api/teams · /api/favorites · /api/sync');
+  console.log('   Rotas: /api/channels · /api/teams · /api/favorites · /api/sync · /api/auth/*');
   console.log('   Armazenamento: .local-store.json (apague o arquivo para zerar os dados)');
 });

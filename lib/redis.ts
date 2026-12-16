@@ -11,6 +11,10 @@ import type { Channel, ReceivedTeam, SyncMeta } from './types';
  *             (perfeito para testar sem conta, sem deploy — dados ficam só na sua máquina).
  *
  * A troca é automática: é só definir as env vars (ou removê-las) e reiniciar.
+ *
+ * Todos os registros são isolados por usuário (`vgc_channel:<usuário>:<campo>`).
+ * A conta `mauricegss` (dona do Hub) herda os dados legados `vgc_new_*` na
+ * primeira leitura, sem apagar o registro antigo (migração não destrutiva).
  */
 interface KeyValueStore {
   get<T>(key: string): Promise<T | null>;
@@ -136,73 +140,105 @@ function getStore(): KeyValueStore {
 
   if (!warnedLocal) {
     warnedLocal = true;
-    console.log('ℹ️  Sem UPSTASH configurado — usando armazenamento local (.local-store.json).');
+    console.log('⚠️  Sem UPSTASH configurado — usando armazenamento local (.local-store.json).');
   }
   return localStore;
 }
 
-const KEYS = {
+const LEGACY_OWNER = 'mauricegss';
+
+type Field = 'channels' | 'teams' | 'favorites' | 'meta' | 'seen_videos' | 'sync_lock';
+
+const LEGACY_KEYS: Record<Field, string> = {
   channels: 'vgc_new_channels',
   teams: 'vgc_new_teams',
   favorites: 'vgc_new_favorites',
   meta: 'vgc_new_meta',
-  lock: 'vgc_new_sync_lock',
-  seenVideos: 'vgc_new_seen_videos',
-} as const;
+  seen_videos: 'vgc_new_seen_videos',
+  sync_lock: 'vgc_new_sync_lock',
+};
+
+function scopedKey(username: string, field: Field): string {
+  return `vgc_channel:${username}:${field}`;
+}
+
+/** Lê o registro do usuário; para o dono, migra o valor legado na primeira vez. */
+async function readScoped<T>(username: string, field: Field): Promise<T | null> {
+  const store = getStore();
+  const key = scopedKey(username, field);
+  const current = await store.get<T>(key);
+  if (current !== null && current !== undefined) return current;
+
+  if (username === LEGACY_OWNER) {
+    const legacy = await store.get<T>(LEGACY_KEYS[field]);
+    if (legacy !== null && legacy !== undefined) {
+      await store.set(key, legacy);
+      return legacy;
+    }
+  }
+  return null;
+}
+
+async function writeScoped<T>(username: string, field: Field, value: T): Promise<void> {
+  await getStore().set(scopedKey(username, field), value);
+}
 
 /** Limite de IDs guardados (evita crescimento infinito do registro). */
 const MAX_SEEN_VIDEOS = 800;
 
-export async function loadChannels(): Promise<Channel[]> {
-  return (await getStore().get<Channel[]>(KEYS.channels)) ?? [];
+export async function loadChannels(username: string): Promise<Channel[]> {
+  return (await readScoped<Channel[]>(username, 'channels')) ?? [];
 }
 
-export async function saveChannels(channels: Channel[]): Promise<void> {
-  await getStore().set(KEYS.channels, channels);
+export async function saveChannels(username: string, channels: Channel[]): Promise<void> {
+  await writeScoped(username, 'channels', channels);
 }
 
-export async function loadTeams(): Promise<ReceivedTeam[]> {
-  return (await getStore().get<ReceivedTeam[]>(KEYS.teams)) ?? [];
+export async function loadTeams(username: string): Promise<ReceivedTeam[]> {
+  return (await readScoped<ReceivedTeam[]>(username, 'teams')) ?? [];
 }
 
-export async function saveTeams(teams: ReceivedTeam[]): Promise<void> {
-  await getStore().set(KEYS.teams, teams);
+export async function saveTeams(username: string, teams: ReceivedTeam[]): Promise<void> {
+  await writeScoped(username, 'teams', teams);
 }
 
-export async function loadFavorites(): Promise<ReceivedTeam[]> {
-  return (await getStore().get<ReceivedTeam[]>(KEYS.favorites)) ?? [];
+export async function loadFavorites(username: string): Promise<ReceivedTeam[]> {
+  return (await readScoped<ReceivedTeam[]>(username, 'favorites')) ?? [];
 }
 
-export async function saveFavorites(favorites: ReceivedTeam[]): Promise<void> {
-  await getStore().set(KEYS.favorites, favorites);
+export async function saveFavorites(username: string, favorites: ReceivedTeam[]): Promise<void> {
+  await writeScoped(username, 'favorites', favorites);
 }
 
 /**
  * IDs de vídeos cujas descrições já foram processadas — evita baixar
  * de novo a descrição de vídeos antigos que saíram do RSS.
  */
-export async function loadSeenVideos(): Promise<string[]> {
-  return (await getStore().get<string[]>(KEYS.seenVideos)) ?? [];
+export async function loadSeenVideos(username: string): Promise<string[]> {
+  return (await readScoped<string[]>(username, 'seen_videos')) ?? [];
 }
 
-export async function saveSeenVideos(ids: string[]): Promise<void> {
+export async function saveSeenVideos(username: string, ids: string[]): Promise<void> {
   const unique = [...new Set(ids)].slice(0, MAX_SEEN_VIDEOS);
-  await getStore().set(KEYS.seenVideos, unique);
+  await writeScoped(username, 'seen_videos', unique);
 }
 
-export async function loadMeta(): Promise<SyncMeta> {
-  return (await getStore().get<SyncMeta>(KEYS.meta)) ?? {};
+export async function loadMeta(username: string): Promise<SyncMeta> {
+  return (await readScoped<SyncMeta>(username, 'meta')) ?? {};
 }
 
-export async function saveMeta(meta: SyncMeta): Promise<void> {
-  await getStore().set(KEYS.meta, meta);
+export async function saveMeta(username: string, meta: SyncMeta): Promise<void> {
+  await writeScoped(username, 'meta', meta);
 }
 
-/** Lock simples para impedir syncs concorrentes (expira sozinho em 3 min). */
-export async function acquireSyncLock(): Promise<boolean> {
-  return (await getStore().set(KEYS.lock, Date.now(), { nx: true, ex: 180 })) === 'OK';
+/** Lock simples por usuário para impedir syncs concorrentes (expira em 3 min). */
+export async function acquireSyncLock(username: string): Promise<boolean> {
+  return (
+    (await getStore().set(scopedKey(username, 'sync_lock'), Date.now(), { nx: true, ex: 180 })) ===
+    'OK'
+  );
 }
 
-export async function releaseSyncLock(): Promise<void> {
-  await getStore().del(KEYS.lock);
+export async function releaseSyncLock(username: string): Promise<void> {
+  await getStore().del(scopedKey(username, 'sync_lock'));
 }

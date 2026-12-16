@@ -4,6 +4,8 @@ import type { Channel, ReceivedTeam, SyncMeta } from './types';
 import TopBar from './components/TopBar';
 import TeamList from './components/TeamList';
 import TeamDetailModal from './components/TeamDetailModal';
+import { AuthGate } from './components/AuthGate';
+import type { AuthUser } from './components/AuthGate';
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutos
 
@@ -77,7 +79,12 @@ const PanelHeader = ({ title, count }: { title: string; count: number }) => (
   </div>
 );
 
-function App() {
+interface ChannelSpaceProps {
+  user: AuthUser;
+  onLogout: () => Promise<void>;
+}
+
+function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [teams, setTeams] = useState<ReceivedTeam[]>([]);
   const [favorites, setFavorites] = useState<ReceivedTeam[]>([]);
@@ -285,6 +292,8 @@ function App() {
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <TopBar
+        user={user}
+        onLogout={onLogout}
         favoriteCount={favorites.length}
         channels={channels}
         meta={meta}
@@ -402,6 +411,14 @@ function App() {
         />
       )}
     </div>
+  );
+}
+
+function App() {
+  return (
+    <AuthGate appName="VGC Channel Teams">
+      {({ user, logout }) => <ChannelSpace user={user} onLogout={logout} />}
+    </AuthGate>
   );
 }
 

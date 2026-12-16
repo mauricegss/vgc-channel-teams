@@ -9,4 +9,5 @@ export interface ApiRequest {
 export interface ApiResponse {
   status(code: number): ApiResponse;
   json(body: unknown): void;
+  setHeader?(name: string, value: string): unknown;
 }

@@ -87,20 +87,20 @@ interface Candidate {
  * 3. Baixa e parseia os PokéPastes novos (idempotente: não reprocessa o que já existe)
  * 4. Salva os times ordenados do mais recente para o mais antigo
  */
-export async function runSync(): Promise<SyncResult> {
-  const locked = await acquireSyncLock();
+export async function runSync(username: string): Promise<SyncResult> {
+  const locked = await acquireSyncLock(username);
   if (!locked) {
     return { added: 0, total: 0, errors: [], locked: true };
   }
 
   try {
-    const channels = await loadChannels();
-    const existingTeams = await loadTeams();
-    const seenVideos = await loadSeenVideos();
+    const channels = await loadChannels(username);
+    const existingTeams = await loadTeams(username);
+    const seenVideos = await loadSeenVideos(username);
     const seenVideoSet = new Set(seenVideos);
     const errors: string[] = [];
     const now = new Date().toISOString();
-    const metaBefore = await loadMeta();
+    const metaBefore = await loadMeta(username);
     const liveStatusCache: Record<string, boolean> = {
       ...(metaBefore.videoLiveStatus ?? {}),
     };
@@ -108,7 +108,7 @@ export async function runSync(): Promise<SyncResult> {
     if (channels.length === 0) {
       // Nenhum canal monitorado → nenhum time pode sobrar no feed
       // (cobre o caso de todos os canais terem sido apagados)
-      if (existingTeams.length > 0) await saveTeams([]);
+      if (existingTeams.length > 0) await saveTeams(username, []);
       return { added: 0, total: 0, errors: [] };
     }
 
@@ -278,7 +278,7 @@ export async function runSync(): Promise<SyncResult> {
     /** refs de cada vídeo (para casar código de réplica → prints). */
     const refsByVideo = new Map<string, ExtractedRefs>();
     {
-      const metaNow = await loadMeta();
+      const metaNow = await loadMeta(username);
       const nowMs = Date.now();
       frameMisses = Object.fromEntries(
         Object.entries(metaNow.frameScanMisses ?? {}).filter(
@@ -790,7 +790,7 @@ export async function runSync(): Promise<SyncResult> {
 
     // Um canal pode ter sido apagado enquanto este sync rodava — recarrega a
     // lista agora para não ressuscitar times de canal que já saiu do monitor
-    const monitoredIds = new Set((await loadChannels()).map(channel => channel.id));
+    const monitoredIds = new Set((await loadChannels(username)).map(channel => channel.id));
     teams = teams.filter(team => monitoredIds.has(team.channelId));
 
     // Enriquece times existentes sem PokéPaste com os prints reais do vídeo
@@ -817,7 +817,7 @@ export async function runSync(): Promise<SyncResult> {
     // Favoritos guardam uma cópia do time — mantém os prints de lá iguais
     // aos do feed (descarta imagens antigas de tweet/thumbnail e aplica frames)
     {
-      const favorites = await loadFavorites();
+      const favorites = await loadFavorites(username);
       let changed = false;
       for (const favorite of favorites) {
         if (
@@ -842,22 +842,22 @@ export async function runSync(): Promise<SyncResult> {
           }
         }
       }
-      if (changed) await saveFavorites(favorites);
+      if (changed) await saveFavorites(username, favorites);
     }
 
     // Ordena do mais recente para o mais antigo e limita o tamanho
     teams.sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
     teams = teams.slice(0, MAX_TEAMS);
 
-    await saveTeams(teams);
+    await saveTeams(username, teams);
     if (touchedChannels.length > 0) {
       // Não ressuscita canal apagado durante o sync (mantém lastCheckedAt novo)
-      await saveChannels(channels.filter(channel => monitoredIds.has(channel.id)));
+      await saveChannels(username, channels.filter(channel => monitoredIds.has(channel.id)));
     }
     // Marca os vídeos examinados como processados (evita rebaixar descrições)
-    await saveSeenVideos([...seenVideos, ...processedIds]);
+    await saveSeenVideos(username, [...seenVideos, ...processedIds]);
 
-    const meta = await loadMeta();
+    const meta = await loadMeta(username);
     meta.lastSyncAt = now;
     meta.lastSyncResult = { added: newEntries.length, total: teams.length, errors: errors.slice(0, 20) };
     meta.frameScanMisses = frameMisses;
@@ -866,7 +866,7 @@ export async function runSync(): Promise<SyncResult> {
     meta.videoLiveStatus = Object.fromEntries(
       Object.entries(liveStatusCache).filter(([videoId]) => fetchedVideoIds.has(videoId))
     );
-    await saveMeta(meta);
+    await saveMeta(username, meta);
 
     // Só conta o que ainda pode ser varrido agora: vídeos em "misses" ficam de
     // fora por 7 dias e não devem manter a interface sincronizando. Inclui os
@@ -882,6 +882,6 @@ export async function runSync(): Promise<SyncResult> {
 
     return { added: newEntries.length, total: teams.length, errors, pending: pendingFrames };
   } finally {
-    await releaseSyncLock();
+    await releaseSyncLock(username);
   }
 }

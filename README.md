@@ -225,3 +225,14 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
   nunca é afetado (vem direto do paste).
 - **Apelidos com formato "Espécie Apelido"** (sem parênteses, ex.: `Froslass MALKHUT @ Item`)
   não são detectados — o Showdown exporta como `Apelido (Espécie)`, que é o formato suportado.
+
+## 🔐 Login e dados por pessoa
+
+Canais, times e favoritos agora pertencem a uma conta (usuário + senha):
+
+- **API** (`api/_auth.ts` + `api/auth/*.ts`): `POST /api/auth/{register,login,logout,password}` e `GET /api/auth/me`. Senhas com `scrypt` + sal aleatório; sessão em cookie `vgc_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, 30 dias).
+- **Dados por conta**: `vgc_channel:<usuario>:channels|teams|favorites|meta|seen_videos|sync_lock`. Sem login, as APIs de dados respondem `401`.
+- **Migração legada**: na primeira leitura da conta `mauricegss`, os dados antigos (`vgc_new_*`) são copiados para as chaves dela, sem apagar os originais. Outras contas começam vazias.
+- **Sync**: o `GET /api/sync` (cron com `CRON_SECRET`) percorre as contas cadastradas (`vgc_auth_users`) e sincroniza cada uma com canais; o `POST /api/sync` (botão manual) sincroniza só a conta logada. O lock de sync é por conta.
+- **Local sem Upstash**: as contas ficam em memória (somem ao reiniciar o servidor).
+- **No Hub**: o `vgc-project-hub` prefixa as chamadas automaticamente para `/api/channel-teams/*` e publica os endpoints sob o namespace do app. O `my-teams` e o `channel-teams` precisam compartilhar o mesmo banco `vgc_auth_*` para SSO e para o cron enxergar as contas.

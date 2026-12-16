@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react';
 import type { Channel, SyncMeta } from '../types';
 import ChannelsMenu from './ChannelsMenu';
 import { formatDateTime, formatRelative } from '../utils';
+import { AccountButton } from './AuthGate';
+import type { AuthUser } from './AuthGate';
 
 interface TopBarProps {
+  user: AuthUser;
+  onLogout: () => Promise<void>;
   favoriteCount: number;
   channels: Channel[];
   meta: SyncMeta;
@@ -50,6 +54,8 @@ const StarIcon = () => (
  * acesso aos favoritos. Feed e favoritos ficam nas duas colunas abaixo.
  */
 const TopBar = ({
+  user,
+  onLogout,
   favoriteCount,
   channels,
   meta,
@@ -139,6 +145,8 @@ const TopBar = ({
         onAdd={onAddChannel}
         onRemove={onRemoveChannel}
       />
+
+      <AccountButton user={user} onLogout={onLogout} />
 
       <button
         type="button"
