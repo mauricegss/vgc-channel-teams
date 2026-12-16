@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { FormEvent, ReactNode } from 'react';
 
 export interface AuthUser {
@@ -350,12 +351,14 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
         </div>
       )}
 
-      {showPassword && (
-        <PasswordModal
-          onClose={() => setShowPassword(false)}
-          onSuccess={() => setShowPassword(false)}
-        />
-      )}
+      {showPassword &&
+        createPortal(
+          <PasswordModal
+            onClose={() => setShowPassword(false)}
+            onSuccess={() => setShowPassword(false)}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
