@@ -25,6 +25,7 @@ import registerHandler from '../api/auth/register';
 import logoutHandler from '../api/auth/logout';
 import meHandler from '../api/auth/me';
 import passwordHandler from '../api/auth/password';
+import framesHandler from '../api/frames/[name]';
 import type { ApiRequest, ApiResponse } from '../lib/http';
 
 const PORT = Number(process.env.API_PORT ?? 3001);
@@ -72,6 +73,9 @@ function adaptRes(res: ServerResponse): ApiResponse {
       }
       res.end(JSON.stringify(body));
     },
+    send(body: Buffer | string) {
+      if (!res.headersSent) res.end(body);
+    },
   };
   return apiRes;
 }
@@ -89,7 +93,22 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
-  const handler = routes[url.pathname];
+  let handler = routes[url.pathname];
+  const query: Record<string, string | string[] | undefined> = {};
+  const framesPrefix = '/api/frames/';
+  if (!handler && url.pathname.startsWith(framesPrefix)) {
+    const rest = url.pathname.slice(framesPrefix.length);
+    if (rest && !rest.includes('/')) {
+      let name = rest;
+      try {
+        name = decodeURIComponent(rest);
+      } catch {
+        // nome inválido: o handler devolve 404
+      }
+      handler = framesHandler;
+      query.name = name;
+    }
+  }
   const apiRes = adaptRes(res);
 
   if (!handler) {
@@ -97,7 +116,6 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const query: Record<string, string | string[] | undefined> = {};
   url.searchParams.forEach((value, key) => {
     const existing = query[key];
     if (existing === undefined) query[key] = value;

@@ -13,6 +13,7 @@ import {
   hasCachedTeamFramesForWindows,
 } from './videoframes';
 import type { TeamFramePair, TeamScreenHit } from './videoframes';
+import { frameExists, refreshFrameIndex } from './framestore';
 import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
 import {
   acquireSyncLock,
@@ -49,9 +50,20 @@ const MAX_ORPHAN_PROBES_PER_SYNC = 2;
 const MAX_FRAME_BACKFILL_PER_SYNC = MAX_FRAME_VIDEOS_PER_SYNC;
 /** Quanto tempo esperar antes de re-varrer um vídeo que não tinha as telas. */
 const FRAME_MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
+/**
+ * Versão do pipeline de prints. Ao mudar (ex.: prints passaram a morar no
+ * Upstash em vez de `public/frames`), limpa os "misses" antigos uma única vez
+ * para o sync tentar de novo os vídeos que falharam no ambiente anterior.
+ */
+const FRAME_PIPELINE_VERSION = 2;
 
 /** Imagem extraída do vídeo? (`/frames/<videoId>-moves.jpg` etc.) */
-const isFrameImage = (url: string): boolean => url.startsWith('/frames/');
+const isFrameImage = (url: string): boolean =>
+  url.startsWith('/frames/') || url.startsWith('/api/frames/');
+
+/** Nome do arquivo de print a partir da URL salva (`/frames/<arquivo>`). */
+const frameNameFromUrl = (url: string): string =>
+  url.split('/').filter(Boolean).pop() ?? '';
 
 /**
  * Prints do i-ésimo time do vídeo, na MESMA ordem dos códigos da descrição
@@ -111,6 +123,9 @@ export async function runSync(username: string): Promise<SyncResult> {
       if (existingTeams.length > 0) await saveTeams(username, []);
       return { added: 0, total: 0, errors: [] };
     }
+
+    // Índice dos prints existentes (Upstash na Vercel / arquivos no local).
+    await refreshFrameIndex();
 
     // --- Fase 1: RSS + busca profunda de todos os canais em paralelo ---
     const feedResults = await Promise.allSettled(
@@ -263,6 +278,19 @@ export async function runSync(username: string): Promise<SyncResult> {
       }
     }
 
+    // Prints referenciados cujo arquivo não existe mais no armazenamento
+    // (ex.: `/frames/...` de builds antigos que nunca chegaram à Vercel)
+    // deixam de contar como resolvidos para o sync extrair de novo.
+    for (const team of existingTeams) {
+      if (!team.teamImages || team.teamImages.length === 0) continue;
+      const valid = team.teamImages.filter(
+        url => isFrameImage(url) && frameExists(frameNameFromUrl(url))
+      );
+      if (valid.length === team.teamImages.length) continue;
+      if (valid.length > 0) team.teamImages = valid;
+      else delete team.teamImages;
+    }
+
     const framesByVideo = new Map<string, TeamFramePair[]>();
     let frameMisses: Record<string, string> = {};
     /** Fila persistente: vídeos que ainda precisam dos prints. */
@@ -280,11 +308,14 @@ export async function runSync(username: string): Promise<SyncResult> {
     {
       const metaNow = await loadMeta(username);
       const nowMs = Date.now();
-      frameMisses = Object.fromEntries(
-        Object.entries(metaNow.frameScanMisses ?? {}).filter(
-          ([, at]) => nowMs - Date.parse(at) < FRAME_MISS_RETRY_MS
-        )
-      );
+      const pipelineReset = metaNow.framePipelineVersion !== FRAME_PIPELINE_VERSION;
+      frameMisses = pipelineReset
+        ? {}
+        : Object.fromEntries(
+            Object.entries(metaNow.frameScanMisses ?? {}).filter(
+              ([, at]) => nowMs - Date.parse(at) < FRAME_MISS_RETRY_MS
+            )
+          );
       frameBacklog = { ...(metaNow.frameBacklog ?? {}) };
       for (const videoId of liveVideoIds) {
         delete frameMisses[videoId];
@@ -443,12 +474,20 @@ export async function runSync(username: string): Promise<SyncResult> {
       // Não entram na fila: são sondados na hora, com amostragem curta.
       orphanVideos = windowVideos.filter(({ video, refs }) => {
         const videoId = video.videoId;
+        if (
+          refs.pastes.length > 0 ||
+          refs.codes.length > 0 ||
+          refs.tweets.length > 0 ||
+          frameMisses[videoId]
+        ) {
+          return false;
+        }
+        const existing = teamsByVideo.get(videoId) ?? [];
+        // Card existente só volta para a sonda se ficou sem nenhum print
+        // (ex.: print de build antigo que não existe no armazenamento atual).
         return (
-          refs.pastes.length === 0 &&
-          refs.codes.length === 0 &&
-          refs.tweets.length === 0 &&
-          !teamsByVideo.has(videoId) &&
-          !frameMisses[videoId]
+          existing.length === 0 ||
+          existing.every(team => (team.teamImages?.length ?? 0) === 0)
         );
       });
 
@@ -820,13 +859,20 @@ export async function runSync(username: string): Promise<SyncResult> {
       const favorites = await loadFavorites(username);
       let changed = false;
       for (const favorite of favorites) {
-        if (
-          favorite.teamImages &&
-          favorite.teamImages.length > 0 &&
-          !favorite.teamImages.every(isFrameImage)
-        ) {
-          delete favorite.teamImages;
-          changed = true;
+        if (favorite.teamImages && favorite.teamImages.length > 0) {
+          if (!favorite.teamImages.every(isFrameImage)) {
+            delete favorite.teamImages;
+            changed = true;
+          } else {
+            const valid = favorite.teamImages.filter(url =>
+              frameExists(frameNameFromUrl(url))
+            );
+            if (valid.length !== favorite.teamImages.length) {
+              if (valid.length > 0) favorite.teamImages = valid;
+              else delete favorite.teamImages;
+              changed = true;
+            }
+          }
         }
         const pairs = framesByVideo.get(favorite.videoId);
         if (pairs && !favorite.pokepasteId) {
@@ -860,6 +906,7 @@ export async function runSync(username: string): Promise<SyncResult> {
     const meta = await loadMeta(username);
     meta.lastSyncAt = now;
     meta.lastSyncResult = { added: newEntries.length, total: teams.length, errors: errors.slice(0, 20) };
+    meta.framePipelineVersion = FRAME_PIPELINE_VERSION;
     meta.frameScanMisses = frameMisses;
     meta.frameBacklog = frameBacklog;
     // Mantém só o status de live dos vídeos ainda presentes no feed buscado.

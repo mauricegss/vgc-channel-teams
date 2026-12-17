@@ -94,6 +94,8 @@ export interface SyncMeta {
     total: number;
     errors: string[];
   };
+  /** Versão do pipeline de prints (ver FRAME_PIPELINE_VERSION em sync.ts). */
+  framePipelineVersion?: number;
   /**
    * Vídeos onde a busca das telas do time não achou nada (videoId → ISO da
    * tentativa). Evita re-varrer o mesmo vídeo a cada sync por alguns dias.

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { frameShortLabel } from '../utils';
+import { frameShortLabel, frameUrl } from '../utils';
 
 interface TeamPrintThumbsProps {
   images: string[];
@@ -27,7 +27,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
         {visible.map(url => (
           <a
             key={url}
-            href={url}
+            href={frameUrl(url)}
             target="_blank"
             rel="noreferrer"
             onClick={e => e.stopPropagation()}
@@ -35,7 +35,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
             title={`Abrir print (${frameShortLabel(url)}) em tamanho cheio`}
           >
             <img
-              src={url}
+              src={frameUrl(url)}
               alt={`Print ${frameShortLabel(url)}`}
               loading="lazy"
               className="aspect-video w-full object-cover transition-transform duration-300 group-hover/print:scale-105"
@@ -55,7 +55,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
       {visible.map(url => (
         <a
           key={url}
-          href={url}
+          href={frameUrl(url)}
           target="_blank"
           rel="noreferrer"
           onClick={e => e.stopPropagation()}
@@ -63,7 +63,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
           title={`Abrir print (${frameShortLabel(url)}) em tamanho cheio`}
         >
           <img
-            src={url}
+            src={frameUrl(url)}
             alt={`Print ${frameShortLabel(url)}`}
             loading="lazy"
             className="aspect-video w-full object-cover transition-transform duration-300 group-hover/print:scale-[1.04]"

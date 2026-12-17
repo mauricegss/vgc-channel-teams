@@ -131,12 +131,21 @@ const localStore: KeyValueStore = {
 
 let warnedLocal = false;
 
-function getStore(): KeyValueStore {
-  const hasUpstash =
+/** Upstash configurado? Sem isso o app roda em modo local (`.local-store.json`). */
+export function isUpstashConfigured(): boolean {
+  return (
     Boolean(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL) &&
-    Boolean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN);
+    Boolean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN)
+  );
+}
 
-  if (hasUpstash) return upstashStore;
+/** Cliente Upstash (usado também pelo armazenamento de prints). */
+export function getUpstashClient(): Redis {
+  return getUpstash();
+}
+
+function getStore(): KeyValueStore {
+  if (isUpstashConfigured()) return upstashStore;
 
   if (!warnedLocal) {
     warnedLocal = true;

@@ -71,6 +71,18 @@ export const formatDate = (iso: string): string => {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
 };
 
+/**
+ * URL de entrega do print. Os dados salvos usam `/frames/<arquivo>`, mas o
+ * print é servido pela API (`/api/frames/<arquivo>`), que no Hub vira
+ * `/api/channel-teams/frames/<arquivo>` — funciona local e na Vercel, onde
+ * arquivos em `public/frames` não persistem.
+ */
+export const frameUrl = (url: string): string => {
+  if (/^https?:\/\//i.test(url)) return url;
+  const file = url.split('/').filter(Boolean).pop() ?? '';
+  return `/api/frames/${encodeURIComponent(file)}`;
+};
+
 /** Rótulo completo do print a partir do nome do arquivo (Moves & More / Stats). */
 export const frameLabel = (url: string): string => {
   if (url.includes('-moves')) return 'Moves & More';

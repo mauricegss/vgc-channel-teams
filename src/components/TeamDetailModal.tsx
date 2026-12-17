@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ReceivedTeam } from '../types';
 import PokemonCard from './PokemonCard';
-import { formatDate, frameLabel } from '../utils';
+import { formatDate, frameLabel, frameUrl } from '../utils';
 
 interface TeamDetailModalProps {
   team: ReceivedTeam;
@@ -213,7 +213,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                         {frameLabel(url)}
                       </figcaption>
                       <a
-                        href={url}
+                        href={frameUrl(url)}
                         target="_blank"
                         rel="noreferrer"
                         className="text-[10px] text-slate-500 transition-colors hover:text-sky-300"
@@ -227,7 +227,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                       title="Ampliar print"
                     >
                       <img
-                        src={url}
+                        src={frameUrl(url)}
                         alt={`Print ${frameLabel(url)}`}
                         loading="lazy"
                         className="w-full object-contain"
@@ -271,7 +271,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
           onClick={() => setZoom(null)}
         >
           <img
-            src={zoom}
+            src={frameUrl(zoom)}
             alt={frameLabel(zoom)}
             onClick={e => e.stopPropagation()}
             className="max-h-full max-w-full rounded-lg border border-white/10 object-contain shadow-2xl"

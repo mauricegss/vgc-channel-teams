@@ -25,16 +25,29 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { chmod, writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import ffmpegPath from 'ffmpeg-static';
 import { extractRefs, normalizeLabel, pairCodesWithPastes } from './extract';
 import type { ExtractedRefs } from './extract';
+import {
+  commitFrameFile,
+  deleteFrame,
+  ensureFrameIndexLoaded,
+  frameExists,
+  frameImageUrl,
+  framesWorkDir,
+  readFrame,
+} from './framestore';
 
 const execFileAsync = promisify(execFile);
 
-const YT_DLP = resolve(process.cwd(), 'scripts/bin/yt-dlp.exe');
-const FRAMES_DIR = resolve(process.cwd(), 'public/frames');
+/** URL oficial do binário Linux do yt-dlp (baixado sob demanda para `/tmp`). */
+const YT_DLP_LINUX_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux';
+/** Tamanho mínimo plausível do binário (protege contra download truncado/HTML). */
+const YT_DLP_MIN_BYTES = 5_000_000;
 const STREAM_TTL_MS = 30 * 60_000;
 
 /** Passagem densa: 1 frame a cada 2s, reduzido a 320x180. */
@@ -77,9 +90,10 @@ function frameFileName(videoId: string, index: number, tab: TeamTab, multi: bool
 }
 
 /**
- * Verdadeiro quando TODOS os prints do vídeo já estão em `public/frames`
- * (mesmo critério do cache de `extractTeamFrameGroups`). O sync usa isso para
- * não gastar a cota de varredura com vídeos que nem vão à rede.
+ * Verdadeiro quando TODOS os prints do vídeo já estão no armazenamento de
+ * prints (mesmo critério do cache de `extractTeamFrameGroups`). O sync usa
+ * isso para não gastar a cota de varredura com vídeos que nem vão à rede.
+ * O índice de prints precisa estar carregado antes (`refreshFrameIndex`).
  */
 export function hasCachedTeamFrames(videoId: string, description: string): boolean {
   return hasCachedTeamFramesForWindows(videoId, buildTeamWindowsForRefs(description));
@@ -104,7 +118,7 @@ export function hasCachedTeamFramesForWindows(
     .map((window, i) => ({ window, i }))
     .filter(({ window }) => !window.skip)
     .map(({ i }) =>
-      TABS.filter(tab => existsSync(resolve(FRAMES_DIR, frameFileName(videoId, i, tab, multi)))).length
+      TABS.filter(tab => frameExists(frameFileName(videoId, i, tab, multi))).length
     );
   return activeCacheComplete(activeCounts, activeCounts.length);
 }
@@ -356,6 +370,48 @@ const STREAM_FORMAT_EXTRACT =
   'bv*[height<=720][protocol=https]/bv*[height<=1080][protocol=https]/b[height<=720]/b';
 const STREAM_FORMAT_BASIC = 'b[height<=720]/b';
 
+let ytDlpBinary: Promise<string> | null = null;
+
+/**
+ * Resolve o binário do yt-dlp:
+ *  - `YT_DLP_BIN` (override explícito), se definido;
+ *  - `scripts/bin/yt-dlp.exe` (Windows) ou `scripts/bin/yt-dlp` (local);
+ *  - Linux (Vercel): baixa o `yt-dlp_linux` oficial para `/tmp/yt-dlp` uma vez
+ *    por instância (o runtime serverless não tem o binário do repositório).
+ */
+function resolveYtDlp(): Promise<string> {
+  if (!ytDlpBinary) {
+    ytDlpBinary = (async () => {
+      const candidates = [
+        process.env.YT_DLP_BIN,
+        resolve(process.cwd(), 'scripts/bin/yt-dlp.exe'),
+        resolve(process.cwd(), 'scripts/bin/yt-dlp'),
+      ].filter((candidate): candidate is string => Boolean(candidate));
+      for (const candidate of candidates) {
+        if (existsSync(candidate)) return candidate;
+      }
+      if (process.platform !== 'linux') return 'yt-dlp';
+
+      const dest = resolve(tmpdir(), 'yt-dlp');
+      if (!existsSync(dest)) {
+        const res = await fetch(YT_DLP_LINUX_URL, { redirect: 'follow' });
+        if (!res.ok) throw new Error(`Falha ao baixar yt-dlp (HTTP ${res.status}).`);
+        const data = Buffer.from(await res.arrayBuffer());
+        if (data.length < YT_DLP_MIN_BYTES) {
+          throw new Error('Download do yt-dlp retornou um arquivo inválido.');
+        }
+        await writeFile(dest, data, { mode: 0o755 });
+        await chmod(dest, 0o755).catch(() => {});
+      }
+      return dest;
+    })().catch((error: unknown) => {
+      ytDlpBinary = null;
+      throw error;
+    });
+  }
+  return ytDlpBinary;
+}
+
 async function getStreamUrl(videoId: string, purpose: StreamPurpose | 'basic' = 'extract'): Promise<string> {
   const key = `${videoId}#${purpose}`;
   const hit = streamCache.get(key);
@@ -368,9 +424,17 @@ async function getStreamUrl(videoId: string, purpose: StreamPurpose | 'basic' = 
         ? STREAM_FORMAT_BASIC
         : STREAM_FORMAT_EXTRACT;
 
+  const ytDlp = await resolveYtDlp();
   const { stdout } = await execFileAsync(
-    YT_DLP,
-    ['--js-runtimes', 'node', '-g', '-f', format, `https://www.youtube.com/watch?v=${videoId}`],
+    ytDlp,
+    [
+      '--js-runtimes',
+      `node:${dirname(process.execPath)}`,
+      '-g',
+      '-f',
+      format,
+      `https://www.youtube.com/watch?v=${videoId}`,
+    ],
     { timeout: 120_000, maxBuffer: 10 * 1024 * 1024 }
   );
   const url = stdout.split(/\r?\n/).find(line => line.startsWith('http'));
@@ -770,6 +834,23 @@ async function readFrameForCheck(path: string): Promise<Buffer | null> {
   }
 }
 
+/** Valida um JPEG em memória (vindo do Upstash) usando um arquivo temporário. */
+async function isTeamScreenBuffer(buffer: Buffer): Promise<boolean> {
+  const workDir = framesWorkDir();
+  mkdirSync(workDir, { recursive: true });
+  const tmp = resolve(
+    workDir,
+    `.check-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`
+  );
+  writeFileSync(tmp, buffer);
+  try {
+    const frame = await readFrameForCheck(tmp);
+    return Boolean(frame && isTeamScreenFrame(frame));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
 /** Instante em que uma aba da tela do time apareceu. */
 export interface TeamScreenHit {
   tab: TeamTab;
@@ -815,21 +896,24 @@ export async function extractOrphanTeamFrames(
   hits: TeamScreenHit[]
 ): Promise<string[]> {
   if (!ffmpegPath) throw new Error('ffmpeg-static não encontrado.');
-  mkdirSync(FRAMES_DIR, { recursive: true });
+  await ensureFrameIndexLoaded();
+  const workDir = framesWorkDir();
+  mkdirSync(workDir, { recursive: true });
 
-  const pathFor = (tab: TeamTab) => resolve(FRAMES_DIR, frameFileName(videoId, 0, tab, false));
-  // Prints antigos no disco só valem se ainda forem a tela do time.
+  const nameFor = (tab: TeamTab) => frameFileName(videoId, 0, tab, false);
+  // Prints antigos salvos só valem se ainda forem a tela do time.
   for (const hit of hits) {
-    const existing = pathFor(hit.tab);
-    if (!existsSync(existing)) continue;
-    const saved = await readFrameForCheck(existing);
-    if (!saved || !isTeamScreenFrame(saved)) rmSync(existing, { force: true });
+    const name = nameFor(hit.tab);
+    const existing = await readFrame(name);
+    if (!existing) continue;
+    if (!(await isTeamScreenBuffer(existing))) await deleteFrame(name);
   }
-  const missing = hits.filter(hit => !existsSync(pathFor(hit.tab)));
+  const missing = hits.filter(hit => !frameExists(nameFor(hit.tab)));
   if (missing.length > 0) {
     const streamUrl = await getStreamUrl(videoId, 'extract');
     for (const hit of missing) {
-      const outPath = pathFor(hit.tab);
+      const name = nameFor(hit.tab);
+      const outPath = resolve(workDir, name);
       for (let attempt = 0; attempt < MAX_TRIES_PER_TAB; attempt++) {
         try {
           await extractFrame(
@@ -841,7 +925,10 @@ export async function extractOrphanTeamFrames(
           // deslocado em relação ao da sonda: só aceita se ainda for a tela
           // do time (bege + cards roxos).
           const saved = await readFrameForCheck(outPath);
-          if (saved && isTeamScreenFrame(saved)) break;
+          if (saved && isTeamScreenFrame(saved)) {
+            await commitFrameFile(name, outPath);
+            break;
+          }
           rmSync(outPath, { force: true });
         } catch {
           rmSync(outPath, { force: true });
@@ -852,8 +939,8 @@ export async function extractOrphanTeamFrames(
   }
 
   return TABS.filter(
-    tab => hits.some(hit => hit.tab === tab) && existsSync(pathFor(tab))
-  ).map(tab => `/frames/${frameFileName(videoId, 0, tab, false)}`);
+    tab => hits.some(hit => hit.tab === tab) && frameExists(nameFor(tab))
+  ).map(tab => frameImageUrl(nameFor(tab)));
 }
 
 /**
@@ -881,14 +968,17 @@ export async function extractTeamFrameGroupsForWindows(
   windows: TeamSegment[]
 ): Promise<TeamFramePair[]> {
   if (!ffmpegPath) throw new Error('ffmpeg-static não encontrado.');
+  await ensureFrameIndexLoaded();
+  const workDir = framesWorkDir();
+  mkdirSync(workDir, { recursive: true });
 
   const multi = windows.length > 1;
   const tabs = TABS;
   const fileName = (index: number, tab: TeamTab) => frameFileName(videoId, index, tab, multi);
   const existingImages = (index: number): string[] =>
     tabs
-      .filter(tab => existsSync(resolve(FRAMES_DIR, fileName(index, tab))))
-      .map(tab => `/frames/${fileName(index, tab)}`);
+      .filter(tab => frameExists(fileName(index, tab)))
+      .map(tab => frameImageUrl(fileName(index, tab)));
 
   // Tudo já extraído num sync anterior → devolve do cache
   const cached = windows.map((window, i) => ({
@@ -968,8 +1058,6 @@ export async function extractTeamFrameGroupsForWindows(
     return hits;
   };
 
-  mkdirSync(FRAMES_DIR, { recursive: true });
-
   // Agrupa trechos pendentes que apontam para o mesmo intervalo (ex.: 2 times
   // no mesmo capítulo) para separar sessões em vez de repetir o mesmo print.
   const hitsByIndex = new Map<number, ScanHit[]>();
@@ -987,7 +1075,7 @@ export async function extractTeamFrameGroupsForWindows(
     const window = windows[indices[0]];
     if (indices.length === 1) {
       const idx = indices[0];
-      const missing = tabs.filter(tab => !existsSync(resolve(FRAMES_DIR, fileName(idx, tab))));
+      const missing = tabs.filter(tab => !frameExists(fileName(idx, tab)));
       if (missing.length > 0) {
         try {
           hitsByIndex.set(idx, await scanWindowFor(window, missing));
@@ -1020,26 +1108,33 @@ export async function extractTeamFrameGroupsForWindows(
 
     const hits = hitsByIndex.get(i) ?? [];
     for (const tab of tabs) {
-      if (existsSync(resolve(FRAMES_DIR, fileName(i, tab)))) continue;
+      if (frameExists(fileName(i, tab))) continue;
       const hit = hits.find(item => item.tab === tab);
       if (!hit) continue;
-      const outPath = resolve(FRAMES_DIR, fileName(i, tab));
+      const name = fileName(i, tab);
+      const outPath = resolve(workDir, name);
       // Tenta instantes vizinhos caso a extração em um deles falhe
+      let extracted = false;
       for (let attempt = 0; attempt < MAX_TRIES_PER_TAB; attempt++) {
         const at = hit.t + attempt * SCAN_STEP_S;
         try {
           await extractFrame(extractUrl, at, outPath);
+          extracted = true;
           break;
         } catch {
+          rmSync(outPath, { force: true });
           if (scanUrl === extractUrl) continue;
           try {
             await extractFrame(scanUrl, at, outPath);
+            extracted = true;
             break;
           } catch {
+            rmSync(outPath, { force: true });
             // tenta o próximo instante
           }
         }
       }
+      if (extracted) await commitFrameFile(name, outPath);
     }
 
     const found = existingImages(i);

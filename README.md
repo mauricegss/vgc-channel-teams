@@ -119,7 +119,7 @@ A tela é a **“Replicate This Battle Team?”** (Pokémon Champions), que tem 
 
 Como funciona (`lib/videoframes.ts`):
 
-1. **yt-dlp** (binário em `scripts/bin/`) pega a URL do stream do vídeo;
+1. **yt-dlp** pega a URL do stream do vídeo (no Windows/local usa `scripts/bin/yt-dlp.exe` ou `YT_DLP_BIN`; na Vercel Linux, onde o binário não vai no deploy, baixa o `yt-dlp_linux` oficial para `/tmp` uma vez por instância);
 2. a descrição é lida para achar os **trechos de time**:
    - vídeo normal → capítulo “Team Breakdown / Replica” (ex.: `0:00 Team Breakdown` até
      o próximo capítulo); sem capítulos, os primeiros 240s;
@@ -133,10 +133,15 @@ Como funciona (`lib/videoframes.ts`):
 4. primeiro tenta uma amostragem rápida do trecho; se faltar alguma aba (ex.: o criador
    deixa o **Stats** só 3–4s no ar), faz uma **varredura densa** (1 frame a cada 2s) com
    parada antecipada assim que encontra o que faltava;
-5. 1 frame em **alta resolução** (720p) por aba encontrada é salvo em
-   `public/frames/<videoId>-moves.jpg` / `-stats.jpg` e o time fica com os 2 prints.
+5. 1 frame em **alta resolução** (720p) por aba encontrada é salvo como
+   `<videoId>-moves.jpg` / `-stats.jpg` e o time fica com os 2 prints.
    Em compilação os arquivos ganham o número do time: `<videoId>-1-moves.jpg`,
    `<videoId>-1-stats.jpg`, `<videoId>-2-moves.jpg`…
+   No modo local os JPEGs ficam em `public/frames/`; em produção (Upstash configurado)
+   ficam no próprio Upstash (`vgc_frame:<arquivo>`, índice `vgc_frames`) e são servidos
+   por `GET /api/frames/<arquivo>` (no Hub: `/api/channel-teams/frames/<arquivo>`) — o
+   filesystem da função Vercel é efêmero. O sync revalida os prints referenciados pelos
+   cards e refaz a extração se o arquivo não existir mais.
 6. compilações com times “inconsistentes” (uns com 2 abas, outros com 1) são varridas de
    novo para completar o que faltou; se mesmo assim a aba não aparecer, espera 7 dias.
 
