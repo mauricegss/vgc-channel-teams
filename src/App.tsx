@@ -176,7 +176,10 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         },
       });
       const madeProgress =
-        summary.completed > 0 || summary.missed > 0 || summary.captured > 0;
+        summary.completed > 0 ||
+        summary.missed > 0 ||
+        summary.captured > 0 ||
+        summary.partial > 0;
       if (summary.stoppedEarly && madeProgress && !controller.signal.aborted) {
         // Ainda há fila além do teto desta rodada: continua logo em seguida
         // enquanto a página estiver aberta.

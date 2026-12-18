@@ -163,7 +163,8 @@ type Field =
   | 'meta'
   | 'seen_videos'
   | 'sync_lock'
-  | 'frame_misses';
+  | 'frame_misses'
+  | 'frame_progress';
 
 const LEGACY_KEYS: Record<Field, string | null> = {
   channels: 'vgc_new_channels',
@@ -173,6 +174,7 @@ const LEGACY_KEYS: Record<Field, string | null> = {
   seen_videos: 'vgc_new_seen_videos',
   sync_lock: 'vgc_new_sync_lock',
   frame_misses: null,
+  frame_progress: null,
 };
 
 function scopedKey(username: string, field: Field): string {
@@ -264,6 +266,25 @@ export async function saveFrameMisses(
   misses: Record<string, string>
 ): Promise<void> {
   await writeScoped(username, 'frame_misses', misses);
+}
+
+/**
+ * Progresso parcial da varredura de prints feito pelo navegador:
+ * videoId → índice do trecho (em texto) → próximo instante (segundos) a
+ * escanear. Fica em chave separada do meta para o endpoint de captura não
+ * disputar gravação com um sync em andamento.
+ */
+export type FrameProgressMap = Record<string, Record<string, number>>;
+
+export async function loadFrameProgress(username: string): Promise<FrameProgressMap> {
+  return (await readScoped<FrameProgressMap>(username, 'frame_progress')) ?? {};
+}
+
+export async function saveFrameProgress(
+  username: string,
+  progress: FrameProgressMap
+): Promise<void> {
+  await writeScoped(username, 'frame_progress', progress);
 }
 
 /** Lock simples por usuário para impedir syncs concorrentes (expira em 3 min). */

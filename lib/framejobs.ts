@@ -29,6 +29,8 @@ export interface FrameJob {
   probeEndSeconds?: number;
   /** Arquivos já capturados (o navegador não precisa refazer). */
   existing: string[];
+  /** Progresso parcial da varredura: índice do trecho → próximo instante (s). */
+  progress?: Record<string, number>;
 }
 
 /** Misses ainda válidos (dentro da janela de 7 dias). */
@@ -74,9 +76,14 @@ function existingNames(videoId: string, windows: FrameWindow[]): string[] {
 /** Todos os vídeos que ainda precisam de captura no navegador. */
 export function pendingFrameJobs(
   meta: SyncMeta,
-  misses: Record<string, string> = {}
+  misses: Record<string, string> = {},
+  progress: Record<string, Record<string, number>> = {}
 ): FrameJob[] {
   const jobs: FrameJob[] = [];
+  const jobProgress = (videoId: string): Record<string, number> | undefined => {
+    const entry = progress[videoId];
+    return entry && Object.keys(entry).length > 0 ? entry : undefined;
+  };
 
   for (const [videoId, item] of Object.entries(meta.frameBacklog ?? {})) {
     if (misses[videoId]) continue;
@@ -88,12 +95,14 @@ export function pendingFrameJobs(
     );
     // Tudo capturado: só falta o próximo sync montar o card — não é job.
     if (!missing) continue;
+    const saved = jobProgress(videoId);
     jobs.push({
       videoId,
       title: item.videoTitle,
       publishedAt: item.publishedAt,
       windows: item.windows,
       existing: existingNames(videoId, item.windows),
+      ...(saved ? { progress: saved } : {}),
     });
   }
 
@@ -101,6 +110,7 @@ export function pendingFrameJobs(
     if (misses[videoId]) continue;
     const any = TABS.some(tab => frameExists(frameFileName(videoId, 0, tab, false)));
     if (any) continue;
+    const saved = jobProgress(videoId);
     jobs.push({
       videoId,
       title: probe.videoTitle,
@@ -109,6 +119,7 @@ export function pendingFrameJobs(
       probe: true,
       probeEndSeconds: ORPHAN_PROBE_END_S,
       existing: [],
+      ...(saved ? { progress: saved } : {}),
     });
   }
 

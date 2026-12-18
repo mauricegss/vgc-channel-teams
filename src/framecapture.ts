@@ -20,6 +20,7 @@
  * do servidor.
  */
 import {
+  ORPHAN_PROBE_STEP_S,
   SCAN_H,
   SCAN_W,
   TABS,
@@ -44,6 +45,7 @@ export interface CaptureJob {
   probe?: boolean;
   probeEndSeconds?: number;
   existing: string[];
+  progress?: Record<string, number>;
 }
 
 interface InvFormat {
@@ -52,6 +54,7 @@ interface InvFormat {
   type?: string;
   height?: number;
   qualityLabel?: string;
+  clen?: string | number;
 }
 
 interface InvidiousVideo {
@@ -66,6 +69,7 @@ interface JobResult {
   missed: boolean;
   outOfTime: boolean;
   stale: boolean;
+  scanned: number;
 }
 
 export interface CaptureProgress {
@@ -89,8 +93,13 @@ export interface CaptureSummary {
   completed: number;
   captured: number;
   missed: number;
+  /** Jobs que avançaram parcialmente e salvaram progresso para a próxima rodada. */
+  partial: number;
   stoppedEarly: boolean;
 }
+
+/** Base do app (`/` em dev, `/channel-teams/` no Hub). */
+const BASE_URL = import.meta.env.BASE_URL || '/';
 
 /** Passo da varredura densa por trecho (a aba Stats pode ficar só ~6s no ar). */
 const SCAN_STEP_S = 2;
@@ -225,7 +234,7 @@ async function fetchFormats(
       signal.addEventListener('abort', onAbort, { once: true });
       try {
         const res = await fetch(
-          `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}`,
+          `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`,
           {
             headers: { accept: 'application/json' },
             cache: 'no-store',
@@ -276,14 +285,18 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Converte a URL assinada do googlevideo na URL do relay same-origin.
- * O redirector do Google exige o parâmetro `host` com o host original.
+ * URL same-origin do stream, servida pelo Service Worker (public/sw.js).
+ *
+ * O worker busca o trecho no Invidious com Range fechado e devolve 206
+ * same-origin — sem redirect cross-origin o canvas continua limpo para
+ * `getImageData`/`toDataURL`.
  */
-function relayUrl(raw: string): string {
-  const url = new URL(raw);
-  const params = new URLSearchParams(url.search);
-  params.set('host', url.hostname);
-  return `/api/gvrelay${url.pathname}?${params.toString()}`;
+function relayUrl(format: InvFormat): string {
+  const raw = String(format.url ?? '');
+  const total = Number(format.clen ?? 0);
+  const params = new URLSearchParams({ u: raw });
+  if (Number.isFinite(total) && total > 0) params.set('n', String(total));
+  return `${BASE_URL}gvrelay?${params.toString()}`;
 }
 
 function canvasContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
@@ -368,6 +381,60 @@ function createFrameGrabber() {
   };
 }
 
+let relayWorkerPromise: Promise<void> | null = null;
+
+async function registerRelayWorker(signal: AbortSignal): Promise<void> {
+  if (!('serviceWorker' in navigator)) {
+    throw new InfraError('Service Worker indisponível neste navegador');
+  }
+  if (signal.aborted) throw abortError();
+  await navigator.serviceWorker.register(`${BASE_URL}sw.js`, { scope: BASE_URL });
+  await navigator.serviceWorker.ready;
+  if (navigator.serviceWorker.controller) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Service Worker não assumiu o controle da página'));
+    }, 12_000);
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      navigator.serviceWorker.removeEventListener('controllerchange', onController);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onController = () => {
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(abortError());
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onController);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Garante que o Service Worker de relay está ativo e controlando a página
+ * antes de pedir o stream do vídeo. Sem ele o <video> receberia um redirect
+ * cross-origin e o canvas ficaria contaminado.
+ */
+function ensureRelayWorker(signal: AbortSignal): Promise<void> {
+  if (!relayWorkerPromise) {
+    relayWorkerPromise = registerRelayWorker(signal)
+      .catch(error => {
+        relayWorkerPromise = null;
+        if (error instanceof StopSession) throw error;
+        throw new InfraError(
+          `relay do navegador indisponível: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      });
+  }
+  return relayWorkerPromise;
+}
+
 async function fetchJobs(signal: AbortSignal): Promise<CaptureJob[]> {
   const res = await fetch('/api/frame-jobs', { signal });
   if (!res.ok) throw new InfraError(`frame-jobs HTTP ${res.status}`);
@@ -404,7 +471,27 @@ async function reportMiss(videoId: string): Promise<void> {
   await fetch('/api/frame-jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ videoId }),
+    body: JSON.stringify({ videoId, miss: true }),
+  }).catch(() => undefined);
+}
+
+async function saveScanProgress(
+  job: CaptureJob,
+  index: number,
+  nextTime: number | null
+): Promise<void> {
+  await fetch('/api/frame-jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId: job.videoId, progress: { index, nextTime } }),
+  }).catch(() => undefined);
+}
+
+async function clearScanProgress(job: CaptureJob): Promise<void> {
+  await fetch('/api/frame-jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId: job.videoId, clearProgress: true }),
   }).catch(() => undefined);
 }
 
@@ -425,7 +512,7 @@ async function openVideoStream(
       video.pause();
       video.removeAttribute('src');
       video.load();
-      video.src = relayUrl(String(format.url));
+      video.src = relayUrl(format);
       video.load();
       await waitForEvent(video, 'loadedmetadata', METADATA_TIMEOUT_MS, signal);
       if (!(Number.isFinite(video.duration) && video.duration > 0)) {
@@ -486,7 +573,15 @@ async function processJob(
     return TABS.some(tab => !present.has(tab));
   });
   if (!missingSomewhere) {
-    return { captured: 0, existing: existingCount, missed: false, outOfTime: false, stale: false };
+    if (job.progress) await clearScanProgress(job);
+    return {
+      captured: 0,
+      existing: existingCount,
+      missed: false,
+      outOfTime: false,
+      stale: false,
+      scanned: 0,
+    };
   }
 
   await openVideoStream(video, job, signal);
@@ -494,14 +589,11 @@ async function processJob(
   let captured = 0;
   let outOfTime = false;
   let stale = false;
+  let scanned = 0;
   const capturedByWindow = new Map<number, Set<TeamTab>>();
 
   for (const window of windows) {
     if (signal.aborted) throw abortError();
-    if (Date.now() > deadline) {
-      outOfTime = true;
-      break;
-    }
     const existingTabs = existingByWindow.get(window.index) ?? new Set<TeamTab>();
     const capturedTabs = capturedByWindow.get(window.index) ?? new Set<TeamTab>();
     const needed = new Set(TABS.filter(tab => !existingTabs.has(tab) && !capturedTabs.has(tab)));
@@ -510,26 +602,53 @@ async function processJob(
     const start = Math.max(0, Math.min(window.start, duration));
     const end = Math.max(start, Math.min(window.end > 0 ? window.end : duration, duration));
     const span = Math.max(0, end - start);
+    // Sondas (vídeos sem descrição) usam passo espaçado de 20s: a tela do
+    // time fica minutos no ar e procurar de 2 em 2s levaria minutos por vídeo.
+    const baseStep = job.probe ? ORPHAN_PROBE_STEP_S : SCAN_STEP_S;
     const sampleCount = Math.min(
       MAX_SAMPLES_PER_WINDOW,
-      Math.floor(span / SCAN_STEP_S) + 1
+      Math.floor(span / baseStep) + 1
     );
-    const step = sampleCount > 1 ? Math.max(SCAN_STEP_S, span / (sampleCount - 1)) : SCAN_STEP_S;
-    let seekFailures = 0;
-
+    const step = sampleCount > 1 ? Math.max(baseStep, span / (sampleCount - 1)) : baseStep;
+    const times: number[] = [];
     for (let k = 0; k < Math.max(1, sampleCount); k++) {
+      times.push(Math.min(end, start + k * step));
+    }
+
+    // Retoma do ponto salvo (outra rodada pode ter parado no meio do trecho).
+    const saved = job.progress?.[String(window.index)];
+    let first = 0;
+    if (typeof saved === 'number' && Number.isFinite(saved)) {
+      const found = times.findIndex(time => time >= saved - 0.001);
+      first = found < 0 ? times.length : found;
+    }
+    if (first >= times.length) {
+      await saveScanProgress(job, window.index, null);
+      continue;
+    }
+
+    if (Date.now() > deadline) {
+      outOfTime = true;
+      await saveScanProgress(job, window.index, times[first]);
+      break;
+    }
+
+    let seekFailures = 0;
+    for (let k = first; k < times.length; k++) {
       if (signal.aborted) throw abortError();
       if (Date.now() > deadline) {
         outOfTime = true;
+        await saveScanProgress(job, window.index, times[k]);
         break;
       }
-      const time = Math.min(end, start + k * step);
+      const time = times[k];
       try {
         await seekVideo(video, time, signal);
       } catch (error) {
         if (error instanceof StopSession) throw error;
         seekFailures++;
         if (seekFailures >= 4) {
+          await saveScanProgress(job, window.index, time);
           throw new InfraError(
             `seek falhou em ${job.videoId}: ${
               error instanceof Error ? error.message : String(error)
@@ -539,10 +658,32 @@ async function processJob(
         continue;
       }
       seekFailures = 0;
+      scanned++;
 
-      const sample = analyze(video);
+      let sample: FrameSample;
+      try {
+        sample = analyze(video);
+      } catch (error) {
+        await saveScanProgress(job, window.index, time);
+        throw new InfraError(
+          `análise do frame falhou em ${job.videoId}@${time.toFixed(1)}s: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      }
       if (!sample.team || !sample.tab || !needed.has(sample.tab)) continue;
-      const image = grabJpeg(video);
+
+      let image: string | null;
+      try {
+        image = grabJpeg(video);
+      } catch (error) {
+        await saveScanProgress(job, window.index, time);
+        throw new InfraError(
+          `captura do frame falhou em ${job.videoId}@${time.toFixed(1)}s: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      }
       if (!image) continue;
       const result = await submitCapture(job, window.index, sample.tab, multi, image);
       if (result === 'stale') {
@@ -558,10 +699,18 @@ async function processJob(
       if (needed.size === 0) break;
     }
     if (stale || outOfTime) break;
+    await saveScanProgress(job, window.index, null);
   }
 
   if (stale) {
-    return { captured, existing: existingCount, missed: false, outOfTime: false, stale: true };
+    return {
+      captured,
+      existing: existingCount,
+      missed: false,
+      outOfTime: false,
+      stale: true,
+      scanned,
+    };
   }
 
   let missed = false;
@@ -575,8 +724,16 @@ async function processJob(
       }
     }
     if (missed) await reportMiss(job.videoId);
+    else await clearScanProgress(job);
   }
-  return { captured, existing: existingCount, missed, outOfTime, stale: false };
+  return {
+    captured,
+    existing: existingCount,
+    missed,
+    outOfTime,
+    stale: false,
+    scanned,
+  };
 }
 
 /**
@@ -590,6 +747,7 @@ export async function runFrameCapture(options: CaptureOptions): Promise<CaptureS
     completed: 0,
     captured: 0,
     missed: 0,
+    partial: 0,
     stoppedEarly: false,
   };
   if (signal.aborted) return summary;
@@ -602,6 +760,18 @@ export async function runFrameCapture(options: CaptureOptions): Promise<CaptureS
     return summary;
   }
   if (jobs.length === 0) return summary;
+
+  try {
+    await ensureRelayWorker(signal);
+  } catch (error) {
+    if (!(error instanceof StopSession) && !signal.aborted) {
+      console.warn(
+        '[frame-capture] relay do navegador indisponível:',
+        error instanceof Error ? error.message : error
+      );
+    }
+    return summary;
+  }
 
   const deadline = Date.now() + budgetMs;
   const video = createHiddenVideo();
@@ -645,6 +815,10 @@ export async function runFrameCapture(options: CaptureOptions): Promise<CaptureS
         // Falha de infraestrutura (rede/relay/seek): não marca miss; tenta o
         // próximo vídeo e para a rodada se o problema for sistêmico.
         consecutiveInfra++;
+        console.warn(
+          `[frame-capture] falha ao capturar ${job.videoId}:`,
+          error instanceof Error ? error.message : error
+        );
         if (consecutiveInfra >= 2) {
           summary.stoppedEarly = true;
           break;
@@ -655,10 +829,19 @@ export async function runFrameCapture(options: CaptureOptions): Promise<CaptureS
       summary.processed++;
       summary.captured += result.captured;
       if (result.missed) summary.missed++;
-      if (result.outOfTime) summary.stoppedEarly = true;
-      if (!result.outOfTime) summary.completed++;
+      if (result.outOfTime) {
+        summary.stoppedEarly = true;
+        if (result.scanned > 0) summary.partial++;
+      } else {
+        summary.completed++;
+      }
 
-      if (result.captured > 0 || result.existing > 0 || result.missed) {
+      // Só sincroniza quando o job terminou de verdade (parcial continua na
+      // fila e sincronizar agora poderia resolver uma sonda com só 1 print).
+      if (
+        !result.outOfTime &&
+        (result.captured > 0 || result.existing > 0 || result.missed)
+      ) {
         await onJobProgress?.({
           videoId: job.videoId,
           captured: result.captured,
