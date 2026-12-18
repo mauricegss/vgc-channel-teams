@@ -87,6 +87,23 @@ export interface FrameBacklogItem {
   refs: ExtractedRefs;
 }
 
+/**
+ * Vídeo SEM nenhuma referência na descrição (nem paste, nem código, nem
+ * tweet): a tela do time pode aparecer nos primeiros minutos do vídeo.
+ * O navegador sonda esses vídeos (o runtime da Vercel é bloqueado pelo
+ * YouTube para baixar o stream); ao achar prints, o sync vira card só com
+ * as imagens.
+ */
+export interface FrameProbeItem {
+  videoId: string;
+  channelId: string;
+  channelName: string;
+  videoTitle: string;
+  videoUrl: string;
+  thumbnailUrl: string;
+  publishedAt: string;
+}
+
 export interface SyncMeta {
   lastSyncAt?: string;
   lastSyncResult?: {
@@ -96,13 +113,10 @@ export interface SyncMeta {
   };
   /** Versão do pipeline de prints (ver FRAME_PIPELINE_VERSION em sync.ts). */
   framePipelineVersion?: number;
-  /**
-   * Vídeos onde a busca das telas do time não achou nada (videoId → ISO da
-   * tentativa). Evita re-varrer o mesmo vídeo a cada sync por alguns dias.
-   */
-  frameScanMisses?: Record<string, string>;
   /** Fila persistente de vídeos que ainda precisam dos prints. */
   frameBacklog?: Record<string, FrameBacklogItem>;
+  /** Vídeos sem refs aguardando a sonda da tela do time pelo navegador. */
+  frameProbes?: Record<string, FrameProbeItem>;
   /**
    * Cache por videoId: true = live/VOD de live (não entra no feed), false =
    * vídeo publicado normalmente. O RSS não informa isso; evita consultar o
@@ -117,9 +131,9 @@ export interface SyncResult {
   errors: string[];
   locked?: boolean;
   /**
-   * Vídeos que ainda precisam de prints e vão ser varridos nos próximos syncs.
-   * A interface usa isso para encadear syncs automaticamente até zerar a fila
-   * (um clique em "sincronizar" resolve tudo, sem esperar o próximo clique).
+   * Trabalho que ainda resta no servidor para os próximos syncs (ex.: backfill
+   * de descrições adiado). A interface usa isso para encadear syncs
+   * automaticamente até zerar (um clique em "sincronizar" resolve tudo).
    */
   pending?: number;
 }

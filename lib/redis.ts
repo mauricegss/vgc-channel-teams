@@ -156,15 +156,23 @@ function getStore(): KeyValueStore {
 
 const LEGACY_OWNER = 'mauricegss';
 
-type Field = 'channels' | 'teams' | 'favorites' | 'meta' | 'seen_videos' | 'sync_lock';
+type Field =
+  | 'channels'
+  | 'teams'
+  | 'favorites'
+  | 'meta'
+  | 'seen_videos'
+  | 'sync_lock'
+  | 'frame_misses';
 
-const LEGACY_KEYS: Record<Field, string> = {
+const LEGACY_KEYS: Record<Field, string | null> = {
   channels: 'vgc_new_channels',
   teams: 'vgc_new_teams',
   favorites: 'vgc_new_favorites',
   meta: 'vgc_new_meta',
   seen_videos: 'vgc_new_seen_videos',
   sync_lock: 'vgc_new_sync_lock',
+  frame_misses: null,
 };
 
 function scopedKey(username: string, field: Field): string {
@@ -179,7 +187,9 @@ async function readScoped<T>(username: string, field: Field): Promise<T | null> 
   if (current !== null && current !== undefined) return current;
 
   if (username === LEGACY_OWNER) {
-    const legacy = await store.get<T>(LEGACY_KEYS[field]);
+    const legacyKey = LEGACY_KEYS[field];
+    if (!legacyKey) return null;
+    const legacy = await store.get<T>(legacyKey);
     if (legacy !== null && legacy !== undefined) {
       await store.set(key, legacy);
       return legacy;
@@ -238,6 +248,22 @@ export async function loadMeta(username: string): Promise<SyncMeta> {
 
 export async function saveMeta(username: string, meta: SyncMeta): Promise<void> {
   await writeScoped(username, 'meta', meta);
+}
+
+/**
+ * "Misses" do pipeline de prints (vídeo + instante ISO da tentativa sem
+ * sucesso). Vivem numa chave separada do meta para o endpoint que recebe o
+ * relato do navegador não disputar gravação com um sync em andamento.
+ */
+export async function loadFrameMisses(username: string): Promise<Record<string, string>> {
+  return (await readScoped<Record<string, string>>(username, 'frame_misses')) ?? {};
+}
+
+export async function saveFrameMisses(
+  username: string,
+  misses: Record<string, string>
+): Promise<void> {
+  await writeScoped(username, 'frame_misses', misses);
 }
 
 /** Lock simples por usuário para impedir syncs concorrentes (expira em 3 min). */

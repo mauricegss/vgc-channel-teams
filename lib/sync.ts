@@ -5,15 +5,11 @@ import { parsePokepaste } from './showdown';
 import { extractRefs, pairCodesWithPastes, unpairedCodeEntries } from './extract';
 import type { ExtractedRefs, PasteRef } from './extract';
 import { resolvePokepasteLinks } from './shortlinks';
-import {
-  buildTeamWindowsForRefs,
-  extractOrphanTeamFrames,
-  extractTeamFrameGroupsForWindows,
-  findTeamScreenHits,
-  hasCachedTeamFramesForWindows,
-} from './videoframes';
-import type { TeamFramePair, TeamScreenHit } from './videoframes';
+import { buildTeamWindowsForRefs } from './videoframes';
+import type { TeamFramePair } from './videoframes';
 import { frameExists, refreshFrameIndex } from './framestore';
+import { activeFrameMisses, storedImagesForWindows } from './framejobs';
+import { ORPHAN_PROBE_END_S } from './framepixels';
 import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
 import {
   acquireSyncLock,
@@ -23,39 +19,34 @@ import {
   loadFavorites,
   saveFavorites,
   loadMeta,
+  loadFrameMisses,
   loadSeenVideos,
   saveChannels,
   saveTeams,
   saveMeta,
+  saveFrameMisses,
   saveSeenVideos,
 } from './redis';
-import type { Channel, FrameBacklogItem, ReceivedTeam, SyncResult } from './types';
+import type {
+  Channel,
+  FrameBacklogItem,
+  FrameProbeItem,
+  ReceivedTeam,
+  SyncResult,
+} from './types';
 
 const MAX_TEAMS = 300;
 const PASTE_FETCH_CONCURRENCY = 6;
-/**
- * Teto de vídeos varridos por sync para achar as telas do time (cada um =
- * 1 chamada yt-dlp + ffmpeg, ~1 min de rede). O restante fica para os
- * próximos syncs. Vídeos com prints já em `public/frames` saem do cache sem
- * rede e NÃO contam para o teto (senão vídeos novos podem ficar de fora).
- */
-const MAX_FRAME_VIDEOS_PER_SYNC = 3;
-/**
- * Teto de vídeos SEM refs sondados por sync. A sonda é mais barata que uma
- * varredura densa, mas cada vídeo negativo custa ~30 amostras; manter 2 por
- * rodada deixa o request previsível (a interface encadeia os próximos).
- */
-const MAX_ORPHAN_PROBES_PER_SYNC = 2;
 /** Máx. de descrições antigas baixadas por sync só para reconstruir a fila. */
-const MAX_FRAME_BACKFILL_PER_SYNC = MAX_FRAME_VIDEOS_PER_SYNC;
-/** Quanto tempo esperar antes de re-varrer um vídeo que não tinha as telas. */
-const FRAME_MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
+const MAX_FRAME_BACKFILL_PER_SYNC = 3;
 /**
- * Versão do pipeline de prints. Ao mudar (ex.: prints passaram a morar no
- * Upstash em vez de `public/frames`), limpa os "misses" antigos uma única vez
- * para o sync tentar de novo os vídeos que falharam no ambiente anterior.
+ * Versão do pipeline de prints. Ao mudar, limpa os "misses" antigos uma única
+ * vez para o sync tentar de novo os vídeos que falharam no ambiente anterior.
+ * v3: os prints passaram a ser capturados pelo navegador do usuário (o IP da
+ * Vercel é bloqueado pelo YouTube) — os misses da extração no servidor não
+ * valem mais.
  */
-const FRAME_PIPELINE_VERSION = 2;
+const FRAME_PIPELINE_VERSION = 3;
 
 /** Imagem extraída do vídeo? (`/frames/<videoId>-moves.jpg` etc.) */
 const isFrameImage = (url: string): boolean =>
@@ -197,7 +188,7 @@ export async function runSync(username: string): Promise<SyncResult> {
           refs.tweets.length === 0
         ) {
           // Sem NENHUMA pista na descrição: pode ser um vídeo cujo time só
-          // aparece na tela. Entra na descoberta por frames (fase 2c).
+          // aparece na tela. Entra na descoberta por frames (fase 2b/2c).
           continue;
         }
         perVideo.push(entry);
@@ -244,8 +235,10 @@ export async function runSync(username: string): Promise<SyncResult> {
     }
 
     // --- Fase 2a: prints das 2 abas para vídeos SEM PokéPaste ---------------
-    // As telas ("Replicate This Battle Team?") são extraídas do próprio vídeo
-    // com yt-dlp + ffmpeg — grátis, sem API e sem limite de cota.
+    // As telas ("Replicate This Battle Team?") são capturadas pelo navegador
+    // do usuário (IP residencial) e gravadas no armazenamento persistente;
+    // este sync só materializa nos cards os prints que já existem. Vídeos
+    // ainda sem prints ficam na fila/sonda para o /api/frame-jobs.
     // Imagens antigas (tweets/thumbnails, de versões anteriores) são descartadas
     // para serem refeitas como frames reais do vídeo.
     for (const team of existingTeams) {
@@ -295,31 +288,27 @@ export async function runSync(username: string): Promise<SyncResult> {
     let frameMisses: Record<string, string> = {};
     /** Fila persistente: vídeos que ainda precisam dos prints. */
     let frameBacklog: Record<string, FrameBacklogItem> = {};
+    /** Vídeos sem refs aguardando a sonda da tela do time pelo navegador. */
+    let frameProbes: Record<string, FrameProbeItem> = {};
     /** Cards antigos que ainda nem entraram na fila (backfill adiado). */
     let backfillPending = 0;
-    /** Vídeos sem refs que ainda não foram sondados (mantêm a interface encadeando). */
-    let orphanPending = 0;
-    /** Vídeos sem nenhuma referência na descrição, vistos neste sync. */
-    let orphanVideos: VideoRefs[] = [];
     /** Cópia da fila antes das resoluções (para criar cards "só prints"). */
     let backlogSnapshot: FrameBacklogItem[] = [];
     /** refs de cada vídeo (para casar código de réplica → prints). */
     const refsByVideo = new Map<string, ExtractedRefs>();
+    /** Vídeos sem refs cujos prints já existem no armazenamento (virar card). */
+    let resolvedProbes: Array<{ probe: FrameProbeItem; channel: Channel; images: string[] }> = [];
     {
       const metaNow = await loadMeta(username);
-      const nowMs = Date.now();
+      const storedMisses = await loadFrameMisses(username);
       const pipelineReset = metaNow.framePipelineVersion !== FRAME_PIPELINE_VERSION;
-      frameMisses = pipelineReset
-        ? {}
-        : Object.fromEntries(
-            Object.entries(metaNow.frameScanMisses ?? {}).filter(
-              ([, at]) => nowMs - Date.parse(at) < FRAME_MISS_RETRY_MS
-            )
-          );
+      frameMisses = pipelineReset ? {} : activeFrameMisses(storedMisses);
       frameBacklog = { ...(metaNow.frameBacklog ?? {}) };
+      frameProbes = { ...(metaNow.frameProbes ?? {}) };
       for (const videoId of liveVideoIds) {
         delete frameMisses[videoId];
         delete frameBacklog[videoId];
+        delete frameProbes[videoId];
       }
 
       const teamsByVideo = new Map<string, ReceivedTeam[]>();
@@ -328,7 +317,8 @@ export async function runSync(username: string): Promise<SyncResult> {
         list.push(team);
         teamsByVideo.set(team.videoId, list);
       }
-      const monitoredChannelIds = new Set(channels.map(channel => channel.id));
+      const channelsById = new Map(channels.map(channel => [channel.id, channel]));
+      const monitoredChannelIds = new Set(channelsById.keys());
       const perVideoIds = new Set(perVideo.map(item => item.video.videoId));
       const needsVideoFrames = (refs: ExtractedRefs, videoId: string): boolean =>
         unpairedCodeEntries(refs).length > 0 ||
@@ -471,14 +461,16 @@ export async function runSync(username: string): Promise<SyncResult> {
 
       // 3b) Vídeos sem NENHUMA pista na descrição (nem paste, nem código, nem
       // tweet): o time — e o código de réplica — só aparece na tela do vídeo.
-      // Não entram na fila: são sondados na hora, com amostragem curta.
-      orphanVideos = windowVideos.filter(({ video, refs }) => {
+      // Entram na fila de sonda; quem procura a tela é o navegador do usuário
+      // (GET /api/frame-jobs), porque o YouTube bloqueia o IP da Vercel.
+      const wantedOrphans = windowVideos.filter(({ video, refs }) => {
         const videoId = video.videoId;
         if (
           refs.pastes.length > 0 ||
           refs.codes.length > 0 ||
           refs.tweets.length > 0 ||
-          frameMisses[videoId]
+          frameMisses[videoId] ||
+          frameBacklog[videoId]
         ) {
           return false;
         }
@@ -491,6 +483,31 @@ export async function runSync(username: string): Promise<SyncResult> {
         );
       });
 
+      // Sondas antigas saem do escopo (canal removido, fora da janela de
+      // datas, live/VOD, ganhou refs ou negativa recente).
+      for (const [videoId, probe] of Object.entries(frameProbes)) {
+        if (
+          !monitoredChannelIds.has(probe.channelId) ||
+          !isWithinFeedWindow(probe.publishedAt) ||
+          frameBacklog[videoId] ||
+          perVideoIds.has(videoId)
+        ) {
+          delete frameProbes[videoId];
+        }
+      }
+      for (const { video, channel } of wantedOrphans) {
+        if (frameProbes[video.videoId]) continue;
+        frameProbes[video.videoId] = {
+          videoId: video.videoId,
+          channelId: channel.id,
+          channelName: channel.name,
+          videoTitle: video.title,
+          videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
+          thumbnailUrl: video.thumbnailUrl,
+          publishedAt: video.publishedAt,
+        };
+      }
+
       // refs de todos os vídeos da fila + os vistos agora, para o índice do
       // código de réplica → trecho valer também fora do RSS.
       for (const item of Object.values(frameBacklog)) refsByVideo.set(item.videoId, item.refs);
@@ -498,95 +515,55 @@ export async function runSync(username: string): Promise<SyncResult> {
 
       backlogSnapshot = Object.values(frameBacklog);
 
-      // 4) Processa a fila do mais antigo para o mais novo: vídeos novos entram
-      // atrás, mas nenhum fica eternamente esperando. Prints já em disco saem
-      // do cache sem gastar rede/cota.
-      const queue = backlogSnapshot
-        .filter(item => !frameMisses[item.videoId])
-        .sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt));
-
-      let scansStarted = 0;
-      for (const item of queue) {
+      // 4) Materializa os prints que JÁ existem no armazenamento (capturados
+      // pelo navegador). O sync não baixa mais o vídeo: o YouTube responde
+      // "sign in to confirm you're not a bot" para o IP da Vercel. Vídeos ainda
+      // sem prints ficam na fila para o /api/frame-jobs.
+      for (const item of backlogSnapshot) {
         const videoId = item.videoId;
-        const cached = hasCachedTeamFramesForWindows(videoId, item.windows);
-        if (!cached && scansStarted >= MAX_FRAME_VIDEOS_PER_SYNC) continue;
-        if (!cached) scansStarted++;
+        const imagesByWindow = storedImagesForWindows(videoId, item.windows);
+        const pairs: TeamFramePair[] = item.windows.map((window, i) => ({
+          images: imagesByWindow[i] ?? [],
+          ...(window.label ? { label: window.label } : {}),
+        }));
+        if (pairs.some(pair => pair.images.length > 0)) framesByVideo.set(videoId, pairs);
 
-        try {
-          const pairs = await extractTeamFrameGroupsForWindows(videoId, item.windows);
-          if (pairs.some(pair => pair.images.length > 0)) {
-            framesByVideo.set(videoId, pairs);
-          }
+        // Só sai da fila quando TODOS os times sem paste do vídeo têm print e
+        // estão consistentes (1 e 1, 2 e 2…). Compilação "2 e 1" continua na fila.
+        const codeOrImageTeams = (teamsByVideo.get(videoId) ?? []).filter(
+          team => !team.pokepasteId
+        );
+        const expected = codeOrImageTeams.map(team => {
+          const index = team.rentalCode
+            ? Math.max(0, item.refs.codes.indexOf(team.rentalCode))
+            : 0;
+          return framesForIndex(pairs, index)?.length ?? (team.teamImages?.length ?? 0);
+        });
+        const resolved =
+          pairs.some(pair => pair.images.length > 0) &&
+          (codeOrImageTeams.length === 0 ||
+            (expected.some(count => count > 0) && new Set(expected).size === 1));
 
-          // Só sai da fila quando TODOS os times sem paste do vídeo têm print e
-          // estão consistentes (1 e 1, 2 e 2…). Compilação "2 e 1" continua na fila.
-          const codeOrImageTeams = (teamsByVideo.get(videoId) ?? []).filter(
-            team => !team.pokepasteId
-          );
-          const expected = codeOrImageTeams.map(team => {
-            const index = team.rentalCode
-              ? Math.max(0, item.refs.codes.indexOf(team.rentalCode))
-              : 0;
-            return framesForIndex(pairs, index)?.length ?? (team.teamImages?.length ?? 0);
-          });
-          const resolved =
-            pairs.some(pair => pair.images.length > 0) &&
-            (codeOrImageTeams.length === 0 ||
-              (expected.some(count => count > 0) && new Set(expected).size === 1));
-
-          if (resolved) {
-            delete frameBacklog[videoId];
-            delete frameMisses[videoId];
-          } else {
-            frameMisses[videoId] = new Date().toISOString();
-          }
-        } catch (error) {
-          frameMisses[videoId] = new Date().toISOString();
-          errors.push(
-            `Prints de ${videoId}: ${error instanceof Error ? error.message : String(error)}`
-          );
+        if (resolved) {
+          delete frameBacklog[videoId];
+          delete frameMisses[videoId];
         }
       }
 
-      // 5) Vídeos sem refs: sonda os primeiros minutos (1 frame/20s) atrás da
-      // tela do time, validada pela pílula verde + fundo bege. Positivo →
-      // baixa os prints nos instantes achados e cria o card só com imagens.
-      // Negativo → "miss" por 7 dias (não repete a sonda a cada sync).
-      let orphanProbes = 0;
-      for (const { video } of orphanVideos) {
-        if (scansStarted >= MAX_FRAME_VIDEOS_PER_SYNC || orphanProbes >= MAX_ORPHAN_PROBES_PER_SYNC) {
-          break;
-        }
-        const videoId = video.videoId;
-        scansStarted++;
-        orphanProbes++;
-        try {
-          const hits: TeamScreenHit[] = await findTeamScreenHits(videoId);
-          if (hits.length === 0) {
-            frameMisses[videoId] = new Date().toISOString();
-            continue;
-          }
-          const images = await extractOrphanTeamFrames(videoId, hits);
-          if (images.length > 0) {
-            framesByVideo.set(videoId, [{ images }]);
-            delete frameMisses[videoId];
-          } else {
-            frameMisses[videoId] = new Date().toISOString();
-          }
-        } catch (error) {
-          frameMisses[videoId] = new Date().toISOString();
-          errors.push(
-            `Tela do time de ${videoId}: ${
-              error instanceof Error ? error.message : String(error)
-            }`
-          );
-        }
+      // 5) Vídeos sem refs: prints já capturados pelo navegador viram card só
+      // com imagens. Sem prints, a sonda continua na fila do navegador.
+      resolvedProbes = [];
+      for (const probe of Object.values(frameProbes)) {
+        const images =
+          storedImagesForWindows(probe.videoId, [{ start: 0, end: ORPHAN_PROBE_END_S }])[0] ??
+          [];
+        if (images.length === 0) continue;
+        delete frameProbes[probe.videoId];
+        const channel = channelsById.get(probe.channelId);
+        if (!channel) continue;
+        framesByVideo.set(probe.videoId, [{ images }]);
+        resolvedProbes.push({ probe, channel, images });
       }
-      // Sondas que não couberam neste sync ficam pendentes para o próximo.
-      orphanPending = orphanVideos.filter(
-        ({ video }) =>
-          !framesByVideo.has(video.videoId) && !frameMisses[video.videoId]
-      ).length;
     }
 
     // --- Fase 2b: montar candidatos novos ---
@@ -703,13 +680,22 @@ export async function runSync(username: string): Promise<SyncResult> {
 
     // Vídeos sem NENHUMA referência na descrição: o card é montado só com os
     // prints das abas achados na tela (o código de réplica está dentro do print).
-    for (const { video, channel } of orphanVideos) {
-      const images = framesForIndex(framesByVideo.get(video.videoId), 0);
-      if (!images) continue;
-      const id = `${video.videoId}#images`;
+    for (const { probe, channel, images } of resolvedProbes) {
+      const id = `${probe.videoId}#images`;
       if (seenIds.has(id)) continue;
       seenIds.add(id);
-      candidates.push({ video, channel, images, index: 0 });
+      candidates.push({
+        video: {
+          videoId: probe.videoId,
+          title: probe.videoTitle,
+          description: '',
+          publishedAt: probe.publishedAt,
+          thumbnailUrl: probe.thumbnailUrl,
+        },
+        channel,
+        images,
+        index: 0,
+      });
     }
 
     // --- Fase 3: baixar os PokéPastes novos (em lotes) ---
@@ -907,22 +893,18 @@ export async function runSync(username: string): Promise<SyncResult> {
     meta.lastSyncAt = now;
     meta.lastSyncResult = { added: newEntries.length, total: teams.length, errors: errors.slice(0, 20) };
     meta.framePipelineVersion = FRAME_PIPELINE_VERSION;
-    meta.frameScanMisses = frameMisses;
     meta.frameBacklog = frameBacklog;
+    meta.frameProbes = frameProbes;
     // Mantém só o status de live dos vídeos ainda presentes no feed buscado.
     meta.videoLiveStatus = Object.fromEntries(
       Object.entries(liveStatusCache).filter(([videoId]) => fetchedVideoIds.has(videoId))
     );
-    await saveMeta(username, meta);
+    await Promise.all([saveMeta(username, meta), saveFrameMisses(username, frameMisses)]);
 
-    // Só conta o que ainda pode ser varrido agora: vídeos em "misses" ficam de
-    // fora por 7 dias e não devem manter a interface sincronizando. Inclui os
-    // cards antigos que o backfill ainda não conseguiu enfileirar e os vídeos
-    // sem refs que ainda não foram sondados.
-    const pendingFrames =
-      Object.keys(frameBacklog).filter(videoId => !frameMisses[videoId]).length +
-      backfillPending +
-      orphanPending;
+    // "pending" = trabalho que ainda resta NO SERVIDOR (backfill de descrições
+    // adiado para os próximos syncs). A captura de prints pelo navegador não
+    // entra aqui: quem a agenda é o /api/frame-jobs e o sync seguinte.
+    const pendingFrames = backfillPending;
     if (pendingFrames > 0) {
       console.log(`🎞️  ${pendingFrames} vídeo(s) aguardando prints na fila dos próximos syncs.`);
     }

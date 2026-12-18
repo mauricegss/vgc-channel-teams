@@ -15,11 +15,14 @@ import { URL } from 'node:url';
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { Readable } from 'node:stream';
 
 import channelsHandler from '../api/channels';
 import teamsHandler from '../api/teams';
 import favoritesHandler from '../api/favorites';
 import syncHandler from '../api/sync';
+import frameJobsHandler from '../api/frame-jobs';
+import frameCaptureHandler from '../api/frame-capture';
 import loginHandler from '../api/auth/login';
 import registerHandler from '../api/auth/register';
 import logoutHandler from '../api/auth/logout';
@@ -49,6 +52,8 @@ const routes: Record<string, Handler> = {
   '/api/teams': teamsHandler,
   '/api/favorites': favoritesHandler,
   '/api/sync': syncHandler,
+  '/api/frame-jobs': frameJobsHandler,
+  '/api/frame-capture': frameCaptureHandler,
   '/api/auth/login': loginHandler,
   '/api/auth/register': registerHandler,
   '/api/auth/logout': logoutHandler,
@@ -91,8 +96,75 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+const RELAY_PREFIX = '/api/gvrelay/';
+const RELAY_UPSTREAM = 'https://redirector.googlevideo.com/';
+
+/**
+ * Relay local dos bytes do vídeo (equivalente ao rewrite de borda do Hub em
+ * produção): o navegador busca o stream same-origin para poder desenhar no
+ * canvas e capturar os prints.
+ */
+async function proxyRelay(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const rest = url.pathname.slice(RELAY_PREFIX.length);
+  if (!rest || rest.includes('..')) {
+    res.writeHead(400).end('relay inválido');
+    return;
+  }
+  const target = RELAY_UPSTREAM + rest + url.search;
+  const headers: Record<string, string> = {};
+  if (typeof req.headers.range === 'string') headers.range = req.headers.range;
+  if (typeof req.headers['user-agent'] === 'string') {
+    headers['user-agent'] = req.headers['user-agent'];
+  }
+  try {
+    const upstream = await fetch(target, {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers,
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+      const text = await upstream.text().catch(() => '');
+      console.error('[relay] upstream', upstream.status, text.slice(0, 160));
+      res.writeHead(upstream.status === 404 ? 404 : 502, {
+        'content-type': 'text/plain; charset=utf-8',
+      });
+      res.end(text.slice(0, 200));
+      return;
+    }
+    const out: Record<string, string> = {
+      'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+      'accept-ranges': 'bytes',
+      'cache-control': 'no-store',
+    };
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) out['content-range'] = contentRange;
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) out['content-length'] = contentLength;
+    res.writeHead(upstream.status, out);
+    if (req.method === 'HEAD' || !upstream.body) {
+      res.end();
+      return;
+    }
+    const body = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+    body.on('error', () => res.destroy());
+    res.on('close', () => body.destroy());
+    body.pipe(res);
+  } catch (error) {
+    console.error('[relay] erro:', error instanceof Error ? error.message : error);
+    if (!res.headersSent) {
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(error instanceof Error ? error.message : 'erro no relay');
+    } else {
+      res.destroy();
+    }
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+  if (url.pathname.startsWith(RELAY_PREFIX)) {
+    await proxyRelay(req, res, url);
+    return;
+  }
   let handler = routes[url.pathname];
   const query: Record<string, string | string[] | undefined> = {};
   const framesPrefix = '/api/frames/';

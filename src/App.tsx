@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Channel, ReceivedTeam, SyncMeta } from './types';
+import { runFrameCapture } from './framecapture';
 import TopBar from './components/TopBar';
 import TeamList from './components/TeamList';
 import TeamDetailModal from './components/TeamDetailModal';
@@ -95,6 +96,9 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [viewingTeam, setViewingTeam] = useState<ReceivedTeam | null>(null);
   const [showFavorites, setShowFavorites] = useState(false);
+  const [captureTick, setCaptureTick] = useState(0);
+  const captureRunningRef = useRef(false);
+  const captureAbortRef = useRef<AbortController | null>(null);
 
   const favoriteIds = useMemo(() => new Set(favorites.map(fav => fav.id)), [favorites]);
 
@@ -134,14 +138,70 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
       );
     } finally {
       setLoading(false);
+      // Cada atualização dos dados é um gatilho para conferir se há prints
+      // para capturar no navegador (o efeito abaixo deduplica rodadas).
+      setCaptureTick(tick => tick + 1);
     }
   }, []);
+
+  /**
+   * Depois de uma captura, roda um sync silencioso para transformar os prints
+   * novos em cards (sem mexer nos avisos/spinner do usuário) e recarrega o feed.
+   */
+  const syncAfterCapture = useCallback(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch('/api/sync', { method: 'POST' });
+        if (res.ok || res.status !== 409) break;
+      } catch {
+        break;
+      }
+      await wait(2000);
+    }
+    await refresh();
+  }, [refresh]);
+
+  const startCapture = useCallback(async () => {
+    if (captureRunningRef.current) return;
+    captureRunningRef.current = true;
+    const controller = new AbortController();
+    captureAbortRef.current = controller;
+    try {
+      const summary = await runFrameCapture({
+        signal: controller.signal,
+        budgetMs: 120_000,
+        maxJobs: 12,
+        onJobProgress: async () => {
+          await syncAfterCapture();
+        },
+      });
+      const madeProgress =
+        summary.completed > 0 || summary.missed > 0 || summary.captured > 0;
+      if (summary.stoppedEarly && madeProgress && !controller.signal.aborted) {
+        // Ainda há fila além do teto desta rodada: continua logo em seguida
+        // enquanto a página estiver aberta.
+        window.setTimeout(() => setCaptureTick(tick => tick + 1), 1500);
+      }
+    } catch {
+      // captura é melhor-esforço: o próximo refresh tenta de novo
+    } finally {
+      if (captureAbortRef.current === controller) captureAbortRef.current = null;
+      captureRunningRef.current = false;
+    }
+  }, [syncAfterCapture]);
 
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  useEffect(
+    () => () => {
+      captureAbortRef.current?.abort();
+    },
+    []
+  );
 
   // Avisos de sucesso somem sozinhos; erros ficam até o usuário fechar.
   useEffect(() => {
@@ -209,6 +269,13 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
       setSyncing(false);
     }
   }, [refresh]);
+
+  // Ao abrir o app (e depois de syncs/atualizações), captura no próprio
+  // navegador os prints que a Vercel não consegue baixar.
+  useEffect(() => {
+    if (loading || syncing || channels.length === 0) return;
+    void startCapture();
+  }, [loading, syncing, channels.length, captureTick, startCapture]);
 
   const addChannel = useCallback(
     async (input: string) => {
