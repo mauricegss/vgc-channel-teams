@@ -25,6 +25,9 @@ const RETRY_DELAY_MS = 150;
 const RELAY_SUFFIX = '/gvrelay';
 const MAX_PASSES = 2;
 
+/** Último espelho que respondeu 206: evita começar sempre pelo que está lento. */
+let preferredHost = '';
+
 const ALLOWED_HOSTS = new Set([
   'inv.nadeko.net',
   'invidious.nerdvpn.de',
@@ -103,11 +106,28 @@ function parseRangeHeader(raw, total) {
   return { start, end };
 }
 
-async function openUpstream(links, rangeHeader) {
+function orderedLinks(links) {
+  if (!preferredHost) return links;
+  const index = links.findIndex(link => {
+    try {
+      return new URL(link).hostname === preferredHost;
+    } catch {
+      return false;
+    }
+  });
+  if (index <= 0) return links;
+  return [links[index], ...links.slice(0, index), ...links.slice(index + 1)];
+}
+
+async function openUpstream(links, rangeHeader, requestSignal) {
+  const ordered = orderedLinks(links);
   for (let pass = 0; pass < MAX_PASSES; pass++) {
-    for (const link of links) {
+    for (const link of ordered) {
+      if (requestSignal?.aborted) return null;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), HEADER_TIMEOUT_MS);
+      const onAbort = () => controller.abort();
+      requestSignal?.addEventListener('abort', onAbort, { once: true });
       try {
         const upstream = await fetch(link, {
           headers: { range: rangeHeader },
@@ -121,13 +141,23 @@ async function openUpstream(links, rangeHeader) {
           await upstream.body?.cancel().catch(() => {});
           continue;
         }
+        try {
+          preferredHost = new URL(link).hostname;
+        } catch {
+          preferredHost = '';
+        }
         return {
           body: upstream.body,
           contentType: (upstream.headers.get('content-type') || 'video/mp4').split(';')[0],
         };
       } catch {
         clearTimeout(timer);
+        if (requestSignal?.aborted) return null;
+      } finally {
+        clearTimeout(timer);
+        requestSignal?.removeEventListener('abort', onAbort);
       }
+      if (requestSignal?.aborted) return null;
       await sleep(RETRY_DELAY_MS);
     }
   }
@@ -184,9 +214,13 @@ self.addEventListener('fetch', event => {
 
       const hit = await openUpstream(
         links,
-        `bytes=${plan.start}-${plan.end}`
+        `bytes=${plan.start}-${plan.end}`,
+        event.request.signal
       );
       if (!hit) {
+        if (event.request.signal.aborted) {
+          return new Response(null, { status: 499 });
+        }
         return new Response('stream indisponível no Invidious', {
           status: 502,
           headers: { 'content-type': 'text/plain; charset=utf-8' },

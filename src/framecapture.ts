@@ -7,7 +7,8 @@
  *   1. pega os jobs pendentes em GET /api/frame-jobs;
  *   2. consulta uma instância pública do Invidious no cliente e obtém a URL
  *      assinada de um formato de vídeo MP4;
- *   3. carrega o stream pelo relay same-origin (`/api/gvrelay/...`);
+ *   3. carrega o stream pelo relay same-origin (`${BASE_URL}gvrelay` via
+ *      public/sw.js);
  *   4. varre os trechos do job em busca da tela "Replicate This Battle Team?"
  *      (fundo bege + cards roxos) e classifica a aba ativa (Moves & More /
  *      Stats) com o MESMO código do servidor (lib/framepixels.ts);
@@ -108,7 +109,7 @@ const MAX_SAMPLES_PER_WINDOW = 320;
 /** Formato e resolução alvo do stream de busca/captura. */
 const PREFERRED_HEIGHT = 720;
 const MIN_HEIGHT = 360;
-const METADATA_TIMEOUT_MS = 45_000;
+const METADATA_TIMEOUT_MS = 30_000;
 const SEEK_TIMEOUT_MS = 20_000;
 /** Instâncias públicas do Invidious com API de vídeo + CORS aberto. */
 const INVIDIOUS_HOSTS = [
@@ -218,52 +219,215 @@ function pickFormats(data: InvidiousVideo): InvFormat[] {
  *
  * Algumas instâncias respondem 200 com `adaptiveFormats: []` na primeira
  * chamada (cache frio) e só devolvem os formatos na tentativa seguinte — por
- * isso cada host é tentado 3 vezes antes de passar para o próximo.
+ * isso o host principal é tentado repetidamente (com teto de tempo) antes de
+ * cair nos hosts alternativos. Falha transitória nunca vira "miss".
  */
-async function fetchFormats(
+const FORMATS_ATTEMPT_TIMEOUT_MS = 8_000;
+const FORMATS_RETRY_DELAY_MS = 400;
+const FORMATS_PRIMARY_BUDGET_MS = 12_000;
+
+type FormatAttempt =
+  | { kind: 'ok'; formats: InvFormat[] }
+  | { kind: 'empty' }
+  | { kind: 'retry' }
+  | { kind: 'permanent'; error: string }
+  | { kind: 'fatal' };
+
+interface FormatsResult {
+  formats: InvFormat[];
+  responded: boolean;
+  permanentError: boolean;
+  error: string | null;
+}
+
+const PERMANENT_VIDEO_ERROR =
+  /unavailable|private|members[- ]only|membership|not found|removed|terminated|deleted|does not exist/i;
+
+async function attemptFormats(
+  host: string,
   videoId: string,
   signal: AbortSignal
-): Promise<{ formats: InvFormat[]; responded: boolean }> {
-  let responded = false;
-  for (const host of INVIDIOUS_HOSTS) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (signal.aborted) throw abortError();
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 12_000);
-      const onAbort = () => controller.abort();
-      signal.addEventListener('abort', onAbort, { once: true });
-      try {
-        const res = await fetch(
-          `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`,
-          {
-            headers: { accept: 'application/json' },
-            cache: 'no-store',
-            signal: controller.signal,
-          }
-        );
-        if (!res.ok) {
-          if (res.status === 404 || res.status === 410) responded = true;
-          break;
-        }
-        const data = (await res.json()) as InvidiousVideo;
-        responded = true;
-        if (!data.error) {
-          const formats = pickFormats(data);
-          if (formats.length > 0) return { formats, responded: true };
-        }
-        // resposta oca (cache frio/erro temporário): espera e tenta o mesmo host
-        if (attempt < 2) await delay(500, signal);
-      } catch (error) {
-        if (error instanceof StopSession) throw error;
-        if (signal.aborted) throw abortError();
-        // timeout/network/CORS: próxima tentativa/host
-      } finally {
-        window.clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
+): Promise<FormatAttempt> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), FORMATS_ATTEMPT_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(
+      `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`,
+      {
+        headers: { accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal,
       }
+    );
+    if (res.status === 404 || res.status === 410) {
+      return { kind: 'permanent', error: `HTTP ${res.status}` };
+    }
+    if (!res.ok) {
+      return res.status >= 500 || res.status === 429
+        ? { kind: 'retry' }
+        : { kind: 'fatal' };
+    }
+    const data = (await res.json()) as InvidiousVideo;
+    if (data.error) {
+      return PERMANENT_VIDEO_ERROR.test(data.error)
+        ? { kind: 'permanent', error: data.error }
+        : { kind: 'retry' };
+    }
+    const formats = pickFormats(data);
+    if (formats.length > 0) return { kind: 'ok', formats };
+    // resposta oca (cache frio/erro temporário): espera e tenta o mesmo host
+    return { kind: 'empty' };
+  } catch (error) {
+    if (signal.aborted) throw abortError();
+    if (error instanceof StopSession) throw error;
+    return { kind: 'retry' };
+  } finally {
+    window.clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function fetchFormats(
+  videoId: string,
+  signal: AbortSignal,
+  deadline: number
+): Promise<FormatsResult> {
+  let responded = false;
+  for (let hostIndex = 0; hostIndex < INVIDIOUS_HOSTS.length; hostIndex++) {
+    if (Date.now() > deadline) break;
+    const host = INVIDIOUS_HOSTS[hostIndex];
+    const primary = hostIndex === 0;
+    const maxAttempts = primary ? 40 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (signal.aborted) throw abortError();
+      if (Date.now() > deadline) break;
+      const result = await attemptFormats(host, videoId, signal);
+      if (result.kind === 'ok') {
+        return { formats: result.formats, responded: true, permanentError: false, error: null };
+      }
+      if (result.kind === 'permanent') {
+        return { formats: [], responded: true, permanentError: true, error: result.error };
+      }
+      if (result.kind === 'empty') responded = true;
+      if (result.kind === 'fatal') break;
+      if (attempt < maxAttempts - 1) await delay(FORMATS_RETRY_DELAY_MS, signal);
     }
   }
-  return { formats: [], responded };
+  return { formats: [], responded, permanentError: false, error: null };
+}
+
+/**
+ * Testa uma URL de stream com um Range fechado nos últimos 32 KiB do arquivo.
+ *
+ * O YouTube às vezes emite uma URL assinada (token `pot`) que só aceita
+ * faixas até ~2,3 MB e devolve 403 no resto do arquivo. A URL "ruim" falha
+ * nessa sondagem; uma URL nova do mesmo formato responde 206 normalmente.
+ * O Range é simples (`bytes=a-b`), permitido pelo CORS do ytproxy sem
+ * preflight; 403 sem CORS vira reject e também é tratado como URL ruim.
+ */
+const FORMAT_PROBE_BYTES = 32 * 1024;
+const FORMAT_PROBE_TIMEOUT_MS = 5_000;
+const FORMAT_RESOLVE_BUDGET_MS = 30_000;
+
+function probeUrls(raw: string): string[] {
+  let target: URL;
+  try {
+    target = new URL(raw);
+  } catch {
+    return [];
+  }
+  if (target.protocol !== 'https:') return [];
+  if (/^yt(?:-comp\d+)?\.chocolatemoo53\.com$/i.test(target.hostname)) {
+    return [1, 2, 3, 4, 5, 6].map(n => {
+      const url = new URL(target.toString());
+      url.hostname = `yt-comp${n}.chocolatemoo53.com`;
+      return url.toString();
+    });
+  }
+  if (/(^|\.)(chocolatemoo53\.com|googlevideo\.com)$/i.test(target.hostname)) {
+    return [target.toString()];
+  }
+  return [];
+}
+
+async function probeFormat(
+  format: InvFormat,
+  signal: AbortSignal,
+  mirrorIndex: number
+): Promise<boolean> {
+  const raw = String(format.url ?? '');
+  if (!raw) return false;
+  const total = Number(format.clen ?? 0);
+  if (!(Number.isFinite(total) && total > 0)) return true;
+  const start = Math.max(0, total - FORMAT_PROBE_BYTES);
+  const end = total - 1;
+  const urls = probeUrls(raw);
+  if (urls.length === 0) return false;
+  // Uma sondagem por rodada, alternando o espelho: URL ruim (token limitado)
+  // devolve 403 rápido em qualquer espelho; assim não gastamos 3 timeouts
+  // por rodada. Se um espelho específico estiver fora, a rodada seguinte usa
+  // outro e também refaz a consulta (nova URL/token).
+  const url = urls[mirrorIndex % urls.length];
+  if (signal.aborted) throw abortError();
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), FORMAT_PROBE_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(url, {
+      headers: { range: `bytes=${start}-${end}` },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const ok = res.status === 206;
+    await res.body?.cancel().catch(() => undefined);
+    if (ok) return true;
+  } catch {
+    if (signal.aborted) throw abortError();
+  } finally {
+    window.clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+  }
+  return false;
+}
+
+/**
+ * Obtém um formato cuja URL foi validada no fim do arquivo. Se a URL sorteada
+ * vier com o token limitado, refaz a consulta ao Invidious para pegar outra.
+ */
+async function resolvePlayableFormat(
+  videoId: string,
+  signal: AbortSignal
+): Promise<InvFormat> {
+  const deadline = Date.now() + FORMAT_RESOLVE_BUDGET_MS;
+  let lastError = 'sem formatos de vídeo';
+  for (let round = 0; round < 6; round++) {
+    if (signal.aborted) throw abortError();
+    const result = await fetchFormats(
+      videoId,
+      signal,
+      Math.min(deadline, Date.now() + FORMATS_PRIMARY_BUDGET_MS)
+    );
+    if (result.permanentError) {
+      throw new UnavailableError(result.error ?? 'vídeo indisponível');
+    }
+    if (result.formats.length === 0) {
+      lastError = result.responded
+        ? 'Invidious retornou sem formatos de vídeo'
+        : 'Invidious inacessível';
+      if (!result.responded) throw new InfraError(lastError);
+      if (Date.now() > deadline) break;
+      await delay(FORMATS_RETRY_DELAY_MS, signal);
+      continue;
+    }
+    const format = result.formats[0];
+    if (await probeFormat(format, signal, round)) return format;
+    lastError = 'URL do stream rejeitada pelo YouTube (faixa final)';
+    if (Date.now() > deadline) break;
+  }
+  throw new InfraError(lastError);
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -383,13 +547,53 @@ function createFrameGrabber() {
 
 let relayWorkerPromise: Promise<void> | null = null;
 
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  signal: AbortSignal,
+  message: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    let timer = 0;
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      fn();
+    };
+    const onAbort = () => finish(() => reject(abortError()));
+    timer = window.setTimeout(() => finish(() => reject(new Error(message))), ms);
+    if (signal.aborted) {
+      finish(() => reject(abortError()));
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error))
+    );
+  });
+}
+
 async function registerRelayWorker(signal: AbortSignal): Promise<void> {
   if (!('serviceWorker' in navigator)) {
     throw new InfraError('Service Worker indisponível neste navegador');
   }
   if (signal.aborted) throw abortError();
-  await navigator.serviceWorker.register(`${BASE_URL}sw.js`, { scope: BASE_URL });
-  await navigator.serviceWorker.ready;
+  await withTimeout(
+    navigator.serviceWorker.register(`${BASE_URL}sw.js`, { scope: BASE_URL }),
+    15_000,
+    signal,
+    'registro do Service Worker demorou demais'
+  );
+  await withTimeout(
+    navigator.serviceWorker.ready,
+    15_000,
+    signal,
+    'Service Worker não ficou pronto a tempo'
+  );
   if (navigator.serviceWorker.controller) return;
   await new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(() => {
@@ -500,14 +704,10 @@ async function openVideoStream(
   job: CaptureJob,
   signal: AbortSignal
 ): Promise<void> {
-  const { formats, responded } = await fetchFormats(job.videoId, signal);
-  if (formats.length === 0) {
-    if (responded) throw new UnavailableError('sem formatos de vídeo');
-    throw new InfraError('Invidious inacessível');
-  }
   let lastError: unknown = null;
-  for (const format of formats.slice(0, 3)) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     if (signal.aborted) throw abortError();
+    const format = await resolvePlayableFormat(job.videoId, signal);
     try {
       video.pause();
       video.removeAttribute('src');
