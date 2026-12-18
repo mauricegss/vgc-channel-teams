@@ -26,10 +26,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmod, writeFile } from 'node:fs/promises';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import ffmpegPath from 'ffmpeg-static';
+import { decode as decodeJpeg } from 'jpeg-js';
 import { extractRefs, normalizeLabel, pairCodesWithPastes } from './extract';
 import type { ExtractedRefs } from './extract';
 import {
@@ -656,15 +657,76 @@ async function extractFrame(streamUrl: string, at: number, outPath: string): Pro
 const ORPHAN_PROBE_MAX_MS = 150_000;
 
 /** Decodifica um print já salvo em 320x180 para revalidar antes de aceitar. */
+const HAS_FFMPEG = Boolean(ffmpegPath && existsSync(ffmpegPath));
+
 async function readFrameForCheck(path: string): Promise<Buffer | null> {
+  if (HAS_FFMPEG) {
+    try {
+      const { stdout } = await execFileAsync(
+        ffmpegPath as string,
+        ['-i', path, '-frames:v', '1', '-vf', `scale=${SCAN_W}:${SCAN_H}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer' }
+      );
+      const frame = stdout as unknown as Buffer;
+      if (frame.length >= SCAN_W * SCAN_H * 3) return frame;
+    } catch {
+      // binário ausente/incompatível (ex.: build Windows rodando na Vercel):
+      // cai no decodificador JS abaixo.
+    }
+  }
   try {
-    const { stdout } = await execFileAsync(
-      ffmpegPath as string,
-      ['-i', path, '-frames:v', '1', '-vf', `scale=${SCAN_W}:${SCAN_H}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
-      { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer' }
-    );
-    const frame = stdout as unknown as Buffer;
-    return frame.length >= SCAN_W * SCAN_H * 3 ? frame : null;
+    return decodeJpegToScan(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * O ffmpeg-static é empacotado no build local; no Linux da Vercel o binário
+ * `.exe` do Windows não executa. Para não recusar prints válidos por causa
+ * disso, decodificamos o JPEG em JS puro e reduzimos para 320x180 (média de
+ * área, equivalente ao `scale` do ffmpeg) antes de rodar o mesmo classificador.
+ */
+function decodeJpegToScan(buffer: Buffer): Buffer | null {
+  try {
+    const decoded = decodeJpeg(buffer, {
+      useTArray: true,
+      formatAsRGBA: true,
+      tolerantDecoding: true,
+      maxMemoryUsageInMB: 256,
+    });
+    const { width, height, data } = decoded;
+    if (!(width > 0 && height > 0) || data.length < width * height * 4) return null;
+    const out = Buffer.allocUnsafe(SCAN_W * SCAN_H * 3);
+    const xRatio = width / SCAN_W;
+    const yRatio = height / SCAN_H;
+    for (let y = 0; y < SCAN_H; y++) {
+      const sy0 = Math.floor(y * yRatio);
+      const sy1 = Math.max(sy0 + 1, Math.min(height, Math.floor((y + 1) * yRatio)));
+      for (let x = 0; x < SCAN_W; x++) {
+        const sx0 = Math.floor(x * xRatio);
+        const sx1 = Math.max(sx0 + 1, Math.min(width, Math.floor((x + 1) * xRatio)));
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let n = 0;
+        for (let sy = sy0; sy < sy1; sy++) {
+          let o = (sy * width + sx0) * 4;
+          for (let sx = sx0; sx < sx1; sx++) {
+            r += data[o];
+            g += data[o + 1];
+            b += data[o + 2];
+            o += 4;
+            n++;
+          }
+        }
+        const o = (y * SCAN_W + x) * 3;
+        out[o] = Math.round(r / n);
+        out[o + 1] = Math.round(g / n);
+        out[o + 2] = Math.round(b / n);
+      }
+    }
+    return out;
   } catch {
     return null;
   }
@@ -699,7 +761,6 @@ export async function validateCapturedFrame(
   buffer: Buffer,
   expectedTab: TeamTab
 ): Promise<boolean> {
-  if (!ffmpegPath) return false;
   const workDir = framesWorkDir();
   mkdirSync(workDir, { recursive: true });
   const tmp = resolve(
