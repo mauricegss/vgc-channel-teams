@@ -1068,6 +1068,19 @@ function feedVideoFromPlayer(
 /** Uma falha do player em IP de servidor (LOGIN_REQUIRED) desliga as tentativas seguintes. */
 let youtubeDetailsBlocked = false;
 let youtubeDetailsFailures = 0;
+const MAX_DETAILS_FAILURES = 5;
+
+/** Extrai os detalhes do vídeo a partir do player ou do `ytInitialData` da página. */
+function videoFromPlayerAndWatch(
+  videoId: string,
+  player: Record<string, any> | null,
+  initialData: Record<string, any> | null
+): FeedVideo | null {
+  return (
+    (player ? feedVideoFromPlayer(videoId, player) : null) ??
+    feedVideoFromWatchData(videoId, player, initialData)
+  );
+}
 
 /**
  * Busca título + descrição COMPLETA + data de um vídeo (inclusive fora do RSS).
@@ -1083,24 +1096,29 @@ export async function fetchVideoDetails(
   const startedAt = Date.now();
   if (!youtubeDetailsBlocked) {
     try {
-      const { player, initialData } = await fetchPlayerAndWatch(videoId, creds, true);
-      const video =
-        (player ? feedVideoFromPlayer(videoId, player) : null) ??
-        feedVideoFromWatchData(videoId, player, initialData);
+      let page = await fetchPlayerAndWatch(videoId, creds, true);
+      let video = videoFromPlayerAndWatch(videoId, page.player, page.initialData);
+      // Página incompleta (ex.: YouTube serviu variante sem player/ytInitialData)
+      // → uma nova tentativa antes de cair para o Invidious.
+      if (!video && !page.initialData) {
+        const retry = await fetchWatchPage(videoId, true);
+        page = retry;
+        video = videoFromPlayerAndWatch(videoId, retry.player, retry.initialData);
+      }
       if (video) {
         youtubeDetailsFailures = 0;
         return video;
       }
       youtubeDetailsFailures++;
-      const status = player?.playabilityStatus?.status;
+      const status = page.player?.playabilityStatus?.status;
       console.warn(
         '[yt-details] player sem video',
         videoId,
         status ?? 'null',
-        initialData ? 'com-data' : 'sem-data',
+        page.initialData ? 'com-data' : 'sem-data',
         `${Date.now() - startedAt}ms`
       );
-      if (youtubeDetailsFailures >= 2) youtubeDetailsBlocked = true;
+      if (youtubeDetailsFailures >= MAX_DETAILS_FAILURES) youtubeDetailsBlocked = true;
     } catch (error) {
       youtubeDetailsFailures++;
       console.warn(
@@ -1109,7 +1127,7 @@ export async function fetchVideoDetails(
         error instanceof Error ? error.message : error,
         `${Date.now() - startedAt}ms`
       );
-      if (youtubeDetailsFailures >= 2) youtubeDetailsBlocked = true;
+      if (youtubeDetailsFailures >= MAX_DETAILS_FAILURES) youtubeDetailsBlocked = true;
     }
   }
   const fallback = await fetchInvidiousVideoDetails(videoId);
