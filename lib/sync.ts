@@ -406,6 +406,7 @@ export async function runSync(username: string): Promise<SyncResult> {
       if (pendingOldVideos.size > 0) {
         let backfilled = 0;
         let creds: Awaited<ReturnType<typeof fetchInnertubeCreds>> | null = null;
+        let credsTried = false;
         for (const [videoId, teams] of pendingOldVideos) {
           const counts = teams.map(team => team.teamImages?.length ?? 0);
           if (counts.some(count => count > 0) && new Set(counts).size === 1) continue;
@@ -417,7 +418,14 @@ export async function runSync(username: string): Promise<SyncResult> {
           }
           backfilled++;
           try {
-            creds ??= await fetchInnertubeCreds();
+            if (!credsTried) {
+              credsTried = true;
+              try {
+                creds = await fetchInnertubeCreds();
+              } catch {
+                creds = null;
+              }
+            }
             const video = await fetchVideoDetails(videoId, creds);
             if (!video) {
               frameMisses[videoId] = new Date().toISOString();

@@ -26,9 +26,19 @@ export interface ResolvedChannel {
 }
 
 async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url, { headers: HEADERS, redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} ao buscar ${url}`);
-  return res.text();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const res = await fetch(url, {
+      headers: HEADERS,
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ao buscar ${url}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -154,6 +164,100 @@ export async function fetchInnertubeCreds(): Promise<InnertubeCreds> {
     clientVersion: parsed.clientVersion ?? DEFAULT_CLIENT_VERSION,
   };
   return cachedCreds;
+}
+
+/**
+ * Índice do `}` que fecha o objeto JSON aberto em `start` (ou -1 se o texto
+ * ainda está incompleto).
+ */
+function findJsonObjectEnd(text: string, start: number): number {
+  if (text[start] !== '{') return -1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Lê o player response direto da página /watch (fallback sem a API innertube).
+ *
+ * O endpoint `/youtubei/v1/player` pode ser bloqueado para IPs de datacenter
+ * (devolve playability LOGIN_REQUIRED sem `videoDetails`), enquanto a página
+ * pública do vídeo continua acessível e traz `ytInitialPlayerResponse` com
+ * `videoDetails.isLiveContent` e `microformat.liveBroadcastDetails`.
+ *
+ * A página inteira passa de 1 MB, então a leitura em streaming é encerrada
+ * assim que o bloco JSON do player fecha (ele aparece no início do HTML).
+ */
+const WATCH_PLAYER_MARKER = 'ytInitialPlayerResponse = ';
+const WATCH_MAX_BYTES = 8 * 1024 * 1024;
+
+async function fetchWatchPlayerResponse(
+  videoId: string
+): Promise<Record<string, any> | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`,
+      { headers: HEADERS, redirect: 'follow', signal: controller.signal }
+    );
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    if (!res.body) return null;
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let html = '';
+    let bytes = 0;
+    try {
+      while (bytes < WATCH_MAX_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          bytes += value.byteLength;
+          html += decoder.decode(value, { stream: true });
+        }
+        const markerAt = html.indexOf(WATCH_PLAYER_MARKER);
+        if (markerAt < 0) continue;
+        const open = markerAt + WATCH_PLAYER_MARKER.length;
+        const end = findJsonObjectEnd(html, open);
+        if (end < 0) continue;
+        try {
+          const parsed = JSON.parse(html.slice(open, end + 1));
+          return parsed && typeof parsed === 'object'
+            ? (parsed as Record<string, any>)
+            : null;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface TabVideo {
@@ -334,15 +438,23 @@ export async function postJson(url: string, body: unknown): Promise<unknown> {
 export async function fetchChannelVideoTab(
   channelId: string,
   opts: Pick<DeepFetchOptions, 'maxPages' | 'dateMarginDays'>
-): Promise<{ videos: TabVideo[]; creds: InnertubeCreds }> {
+): Promise<{ videos: TabVideo[]; creds: InnertubeCreds | null }> {
   const html = await fetchText(`https://www.youtube.com/channel/${channelId}/videos`);
   const initialData = extractBalancedJson(html, 'var ytInitialData = ');
 
-  // Credenciais innertube lidas do próprio HTML (fallback: outra página do YT)
+  // Credenciais innertube lidas do próprio HTML (fallback: outra página do YT).
+  // Sem elas ainda dá para usar a 1ª página do HTML (30 vídeos mais recentes).
   const parsed = parseInnertubeCreds(html);
-  const creds: InnertubeCreds = parsed.apiKey
+  let creds: InnertubeCreds | null = parsed.apiKey
     ? { apiKey: parsed.apiKey, clientVersion: parsed.clientVersion ?? DEFAULT_CLIENT_VERSION }
-    : await fetchInnertubeCreds();
+    : null;
+  if (!creds) {
+    try {
+      creds = await fetchInnertubeCreds();
+    } catch {
+      creds = null;
+    }
+  }
 
   const videos: TabVideo[] = [];
   const seen = new Set<string>();
@@ -365,7 +477,7 @@ export async function fetchChannelVideoTab(
     ? null
     : sinceMs - opts.dateMarginDays * RELATIVE_UNIT_MS.day;
 
-  while (token && videos.length < opts.maxPages * 30) {
+  while (token && creds && videos.length < opts.maxPages * 30) {
     // Para de paginar quando a página mais antiga já passou da janela
     if (cutoffMs !== null) {
       const oldest = [...videos]
@@ -389,21 +501,38 @@ export async function fetchChannelVideoTab(
   return { videos, creds };
 }
 
-/** Resposta crua do innertube /player (null quando o YouTube falha). */
+/** Depois de uma falha do player innertube (IP de datacenter), vai direto ao watch. */
+let innertubePlayerUnavailable = false;
+
+/**
+ * Resposta crua do player (null quando o YouTube falha). Tenta a API innertube
+ * e, se ela recusar/não trouxer `videoDetails` (comum em IPs de servidor),
+ * lê o player response da página pública `/watch`.
+ */
 async function fetchPlayerData(
   videoId: string,
-  creds: InnertubeCreds
+  creds: InnertubeCreds | null
 ): Promise<Record<string, any> | null> {
-  try {
-    return (await postJson(`https://www.youtube.com/youtubei/v1/player?key=${creds.apiKey}`, {
-      videoId,
-      context: { client: { clientName: 'WEB', clientVersion: creds.clientVersion, hl: 'en', gl: 'US' } },
-      contentCheckOk: true,
-      racyCheckOk: true,
-    })) as Record<string, any>;
-  } catch {
-    return null;
+  if (creds && !innertubePlayerUnavailable) {
+    try {
+      const data = (await postJson(
+        `https://www.youtube.com/youtubei/v1/player?key=${creds.apiKey}`,
+        {
+          videoId,
+          context: {
+            client: { clientName: 'WEB', clientVersion: creds.clientVersion, hl: 'en', gl: 'US' },
+          },
+          contentCheckOk: true,
+          racyCheckOk: true,
+        }
+      )) as Record<string, any>;
+      if (data?.videoDetails) return data;
+      innertubePlayerUnavailable = true;
+    } catch {
+      innertubePlayerUnavailable = true;
+    }
   }
+  return fetchWatchPlayerResponse(videoId);
 }
 
 /**
@@ -424,7 +553,7 @@ function isLivePlayerData(data: Record<string, any>): boolean {
 /** Status de live para um vídeo do RSS; null quando o YouTube não respondeu. */
 export async function fetchVideoLiveStatus(
   videoId: string,
-  creds: InnertubeCreds
+  creds: InnertubeCreds | null
 ): Promise<boolean | null> {
   const data = await fetchPlayerData(videoId, creds);
   if (!data?.videoDetails) return null;
@@ -438,7 +567,7 @@ export async function fetchVideoLiveStatus(
  */
 export async function fetchVideoDetails(
   videoId: string,
-  creds: InnertubeCreds
+  creds: InnertubeCreds | null
 ): Promise<FeedVideo | null> {
   try {
     const data = await fetchPlayerData(videoId, creds);
@@ -537,20 +666,17 @@ export async function fetchChannelAllVideos(
       try {
         creds = await fetchInnertubeCreds();
       } catch {
-        // sem credencial: mantém os vídeos do RSS sem o filtro de live
+        // sem credencial innertube: o player ainda é lido da página /watch
       }
     }
-    if (creds) {
-      const activeCreds = creds;
-      for (let i = 0; i < pendingLive.length; i += DEEP_CONCURRENCY) {
-        const batch = pendingLive.slice(i, i + DEEP_CONCURRENCY);
-        const results = await Promise.all(
-          batch.map(video => fetchVideoLiveStatus(video.videoId, activeCreds))
-        );
-        results.forEach((live, index) => {
-          if (live !== null) liveStatusCache[batch[index].videoId] = live;
-        });
-      }
+    for (let i = 0; i < pendingLive.length; i += DEEP_CONCURRENCY) {
+      const batch = pendingLive.slice(i, i + DEEP_CONCURRENCY);
+      const results = await Promise.all(
+        batch.map(video => fetchVideoLiveStatus(video.videoId, creds))
+      );
+      results.forEach((live, index) => {
+        if (live !== null) liveStatusCache[batch[index].videoId] = live;
+      });
     }
   }
   for (const video of rss) {
@@ -584,20 +710,18 @@ export async function fetchChannelAllVideos(
 
   const deep: FeedVideo[] = [];
   if (candidates.length > 0) {
-    try {
-      creds ??= await fetchInnertubeCreds();
-      const activeCreds = creds;
-      for (let i = 0; i < candidates.length; i += DEEP_CONCURRENCY) {
-        const batch = candidates.slice(i, i + DEEP_CONCURRENCY);
-        const results = await Promise.all(
-          batch.map(item => fetchVideoDetails(item.videoId, activeCreds))
-        );
-        for (const video of results) {
-          if (video) deep.push(video);
+    const activeCreds = creds;
+    for (let i = 0; i < candidates.length; i += DEEP_CONCURRENCY) {
+      const batch = candidates.slice(i, i + DEEP_CONCURRENCY);
+      const results = await Promise.all(
+        batch.map(item => fetchVideoDetails(item.videoId, activeCreds))
+      );
+      for (const video of results) {
+        if (video) deep.push(video);
+        if (video && typeof video.isLiveContent === 'boolean') {
+          liveStatusCache[video.videoId] = video.isLiveContent;
         }
       }
-    } catch {
-      // sem credencial innertube → mantém só o RSS (degradação suave)
     }
   }
 

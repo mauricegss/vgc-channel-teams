@@ -123,7 +123,13 @@ export function pendingFrameJobs(
     });
   }
 
-  return jobs.sort((a, b) => (a.publishedAt || '').localeCompare(b.publishedAt || ''));
+  // Primeiro os trechos conhecidos (cards que já estão no feed sem prints),
+  // depois as sondas especulativas; dentro de cada grupo, mais recentes antes.
+  return jobs.sort((a, b) => {
+    const group = Number(Boolean(a.probe)) - Number(Boolean(b.probe));
+    if (group !== 0) return group;
+    return (b.publishedAt || '').localeCompare(a.publishedAt || '');
+  });
 }
 
 export interface CaptureTarget {

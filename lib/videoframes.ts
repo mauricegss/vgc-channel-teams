@@ -178,7 +178,7 @@ export function parseTeamWindow(description: string): TeamWindow {
   const chapters = parseChapters(description);
   if (chapters.length === 0) return fallback;
 
-  const idx = chapters.findIndex(chapter => /\b(team|replica|breakdown)\b/i.test(chapter.title));
+  const idx = chapters.findIndex(chapter => RE_TEAM_CHAPTER.test(chapter.title));
   if (idx === -1) return fallback;
 
   const start = chapters[idx].start;
@@ -197,6 +197,9 @@ export interface TeamSegment extends TeamWindow {
 }
 
 const RE_INTRO_CHAPTER = /^(intro|introduction|overview|in[íi]cio|welcome|come[çc]o)\b/i;
+/** Capítulo que agrupa a exibição das telas dos times (plural incluso). */
+const RE_TEAM_CHAPTER =
+  /\b(teams?|replicas?|r[eé]plicas?|breakdown|rentals?|codes?|builds?)\b/i;
 
 const MATCH_STOPWORDS = new Set([
   'sample', 'samples', 'plus', 'ft', 'feat', 'featuring', 'breakdown',
@@ -232,7 +235,7 @@ function scoreSegment(entryTokens: string[], chapterTitle: string): number {
   if (coverage < 0.6) return 0;
   let score = coverage === 1 ? 4 : 2;
   if (titleTokens.size === entryTokens.length) score += 0.5;
-  if (/\b(sample|team|teams|rental|rentals|replica|r[eé]plica|code|codes|breakdown|build)\b/i.test(chapterTitle)) {
+  if (RE_TEAM_CHAPTER.test(chapterTitle)) {
     score += 1;
   }
   return score;
@@ -314,7 +317,7 @@ export function buildTeamWindows(description: string): TeamSegment[] {
   const chapters = parseChapters(description);
   if (chapters.length === 0) return fallback;
 
-  const teamIdx = chapters.findIndex(chapter => /\b(team|replica|breakdown)\b/i.test(chapter.title));
+  const teamIdx = chapters.findIndex(chapter => RE_TEAM_CHAPTER.test(chapter.title));
   if (teamIdx !== -1) {
     const start = chapters[teamIdx].start;
     const next = chapters[teamIdx + 1];
