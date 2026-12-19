@@ -210,6 +210,8 @@ const WATCH_MAX_BYTES = 8 * 1024 * 1024;
 async function fetchWatchPlayerResponse(
   videoId: string
 ): Promise<Record<string, any> | null> {
+  const startedAt = Date.now();
+  const elapsed = () => Date.now() - startedAt;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
@@ -218,6 +220,7 @@ async function fetchWatchPlayerResponse(
       { headers: HEADERS, redirect: 'follow', signal: controller.signal }
     );
     if (!res.ok) {
+      console.warn('[yt-watch] status', res.status, videoId, `${elapsed()}ms`);
       await res.body?.cancel().catch(() => undefined);
       return null;
     }
@@ -242,18 +245,38 @@ async function fetchWatchPlayerResponse(
         if (end < 0) continue;
         try {
           const parsed = JSON.parse(html.slice(open, end + 1));
+          console.log(
+            '[yt-watch] ok',
+            videoId,
+            `${elapsed()}ms`,
+            `${Math.round(bytes / 1024)}KB`,
+            parsed?.videoDetails ? 'details' : 'sem-details'
+          );
           return parsed && typeof parsed === 'object'
             ? (parsed as Record<string, any>)
             : null;
         } catch {
+          console.warn('[yt-watch] json invalido', videoId, `${elapsed()}ms`);
           return null;
         }
       }
+      console.warn(
+        '[yt-watch] sem player',
+        videoId,
+        `${elapsed()}ms`,
+        `${Math.round(bytes / 1024)}KB`
+      );
       return null;
     } finally {
       await reader.cancel().catch(() => undefined);
     }
-  } catch {
+  } catch (error) {
+    console.warn(
+      '[yt-watch] erro',
+      videoId,
+      error instanceof Error ? error.message : error,
+      `${elapsed()}ms`
+    );
     return null;
   } finally {
     clearTimeout(timer);
@@ -426,23 +449,46 @@ interface ChannelLiveInfo {
  * (ex.: só vídeos gravados) recebem um conjunto vazio confiável.
  */
 async function fetchChannelLiveInfo(channelId: string): Promise<ChannelLiveInfo> {
+  const startedAt = Date.now();
   try {
     const html = await fetchText(`https://www.youtube.com/channel/${channelId}/streams`);
     const initialData = extractBalancedJson(html, 'var ytInitialData = ');
-    if (!initialData) return { ids: new Set(), reliable: false };
+    if (!initialData) {
+      console.warn('[yt-live-tab] sem ytInitialData', channelId, `${Date.now() - startedAt}ms`);
+      return { ids: new Set(), reliable: false };
+    }
     const tabs: Record<string, any>[] = [];
     collectTabRenderers(initialData, tabs);
-    if (tabs.length === 0) return { ids: new Set(), reliable: false };
+    if (tabs.length === 0) {
+      console.warn('[yt-live-tab] sem abas', channelId, `${Date.now() - startedAt}ms`);
+      return { ids: new Set(), reliable: false };
+    }
     const selected = tabs.find(tab => tab.selected === true);
     if (selected && isStreamsTab(selected)) {
       const videos: TabVideo[] = [];
       collectTabVideos(selected.content, videos);
+      console.log(
+        '[yt-live-tab] ok',
+        channelId,
+        `ids=${new Set(videos.map(video => video.videoId)).size}`,
+        `${Date.now() - startedAt}ms`
+      );
       return { ids: new Set(videos.map(video => video.videoId)), reliable: true };
     }
     // Sem aba de transmissões no canal → nenhum vídeo dele é live/VOD.
-    if (!tabs.some(isStreamsTab)) return { ids: new Set(), reliable: true };
+    if (!tabs.some(isStreamsTab)) {
+      console.log('[yt-live-tab] sem aba live', channelId, `${Date.now() - startedAt}ms`);
+      return { ids: new Set(), reliable: true };
+    }
+    console.warn('[yt-live-tab] aba live nao selecionada', channelId, `${Date.now() - startedAt}ms`);
     return { ids: new Set(), reliable: false };
-  } catch {
+  } catch (error) {
+    console.warn(
+      '[yt-live-tab] erro',
+      channelId,
+      error instanceof Error ? error.message : error,
+      `${Date.now() - startedAt}ms`
+    );
     return { ids: new Set(), reliable: false };
   }
 }
@@ -825,6 +871,7 @@ export async function fetchVideoDetails(
   videoId: string,
   creds: InnertubeCreds | null
 ): Promise<FeedVideo | null> {
+  const startedAt = Date.now();
   if (!youtubeDetailsBlocked) {
     try {
       const data = await fetchPlayerData(videoId, creds);
@@ -835,15 +882,34 @@ export async function fetchVideoDetails(
       }
       youtubeDetailsFailures++;
       const status = data?.playabilityStatus?.status;
+      console.warn(
+        '[yt-details] player sem video',
+        videoId,
+        status ?? 'null',
+        `${Date.now() - startedAt}ms`
+      );
       if (status === 'LOGIN_REQUIRED' || youtubeDetailsFailures >= 2) {
         youtubeDetailsBlocked = true;
       }
-    } catch {
+    } catch (error) {
       youtubeDetailsFailures++;
+      console.warn(
+        '[yt-details] player erro',
+        videoId,
+        error instanceof Error ? error.message : error,
+        `${Date.now() - startedAt}ms`
+      );
       if (youtubeDetailsFailures >= 2) youtubeDetailsBlocked = true;
     }
   }
-  return fetchInvidiousVideoDetails(videoId);
+  const fallback = await fetchInvidiousVideoDetails(videoId);
+  console.warn(
+    '[yt-details] invidious',
+    videoId,
+    fallback ? 'ok' : 'null',
+    `${Date.now() - startedAt}ms`
+  );
+  return fallback;
 }
 
 /**
@@ -887,6 +953,7 @@ export async function fetchChannelAllVideos(
   opts: DeepFetchOptions,
   liveStatusCache: Record<string, boolean> = {}
 ): Promise<FeedVideo[]> {
+  const startedAt = Date.now();
   const [rss, liveInfo] = await Promise.all([
     fetchChannelFeed(channelId),
     fetchChannelLiveInfo(channelId),
@@ -951,7 +1018,17 @@ export async function fetchChannelAllVideos(
   }
   for (const video of rss) applyLiveStatus(video.videoId, video);
 
-  if (!needsDiscovery) return rss;
+  if (!needsDiscovery) {
+    console.log(
+      '[yt-feed]',
+      channelId,
+      `rss=${rss.length}`,
+      `deep=nao`,
+      `live=${liveInfo.reliable ? liveInfo.ids.size : 'fallback'}`,
+      `${Date.now() - startedAt}ms`
+    );
+    return rss;
+  }
 
   const rssIds = new Set(rss.map(video => video.videoId));
 
@@ -976,6 +1053,14 @@ export async function fetchChannelAllVideos(
   }
 
   const deep: FeedVideo[] = [];
+  console.log(
+    '[yt-feed]',
+    channelId,
+    `rss=${rss.length}`,
+    `deepCandidates=${candidates.length}`,
+    `live=${liveInfo.reliable ? liveInfo.ids.size : 'fallback'}`,
+    `${Date.now() - startedAt}ms`
+  );
   if (candidates.length > 0) {
     const activeCreds = creds;
     for (let i = 0; i < candidates.length; i += DEEP_CONCURRENCY) {
@@ -998,6 +1083,12 @@ export async function fetchChannelAllVideos(
       }
     }
   }
+  console.log(
+    '[yt-feed] deep',
+    channelId,
+    `ok=${deep.length}/${candidates.length}`,
+    `${Date.now() - startedAt}ms`
+  );
 
   return [...rss, ...deep];
 }
