@@ -8,8 +8,11 @@ interface TeamPrintThumbsProps {
 }
 
 /**
- * Miniaturas dos prints extraídos do vídeo. Cada print abre em tamanho cheio
- * em nova aba. Se uma imagem falhar, o espaço é simplesmente omitido.
+ * Miniaturas dos prints extraídos do vídeo.
+ *
+ * - `mini`: usadas nas linhas do feed/favoritos; o clique segue para a linha
+ *   e abre o painel do time (não abre a imagem em nova aba).
+ * - `card`: imagens maiores fora de uma linha clicável, abrem em nova aba.
  */
 const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => {
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
@@ -25,14 +28,10 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
     return (
       <div className="flex items-center gap-1.5">
         {visible.map(url => (
-          <a
+          <span
             key={url}
-            href={frameUrl(url)}
-            target="_blank"
-            rel="noreferrer"
-            onClick={e => e.stopPropagation()}
+            title={`Print ${frameShortLabel(url)} — clique para abrir o time`}
             className="group/print relative block w-16 shrink-0 overflow-hidden rounded-md border border-ink-700/80 bg-ink-950 transition-colors hover:border-accent/50"
-            title={`Abrir print (${frameShortLabel(url)}) em tamanho cheio`}
           >
             <img
               src={frameUrl(url)}
@@ -44,7 +43,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
             <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 text-[7px] font-bold uppercase tracking-wide text-slate-300 backdrop-blur-sm">
               {frameShortLabel(url)}
             </span>
-          </a>
+          </span>
         ))}
       </div>
     );
