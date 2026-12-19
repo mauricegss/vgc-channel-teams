@@ -386,6 +386,67 @@ function findContinuationToken(node: unknown): string | null {
   return null;
 }
 
+/** Coleta nós `tabRenderer` (abas do canal) de dentro do ytInitialData. */
+function collectTabRenderers(node: unknown, out: Record<string, any>[]): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectTabRenderers(item, out);
+    return;
+  }
+  const obj = node as Record<string, any>;
+  if (obj.tabRenderer && typeof obj.tabRenderer === 'object') {
+    out.push(obj.tabRenderer as Record<string, any>);
+  }
+  for (const value of Object.values(obj)) collectTabRenderers(value, out);
+}
+
+/** A aba selecionada é a de transmissões? (parâmetro estável "streams") */
+function isStreamsTab(tab: Record<string, any>): boolean {
+  const params = String(tab?.endpoint?.browseEndpoint?.params ?? '');
+  if (params.includes('EgdzdHJlYW1z')) return true;
+  const title =
+    typeof tab?.title === 'string'
+      ? tab.title
+      : String(tab?.title?.simpleText ?? tab?.title?.content ?? '');
+  return /^(live|streams|ao vivo|transmissões|directos|en directo)$/i.test(title.trim());
+}
+
+interface ChannelLiveInfo {
+  /** IDs de transmissões (ao vivo/encerradas) listados na aba Live do canal. */
+  ids: Set<string>;
+  /** false quando não foi possível ler a aba (aí o player vira o fallback). */
+  reliable: boolean;
+}
+
+/**
+ * Lista os IDs de lives/VODs de live do canal pela aba "Live" (`/streams`).
+ *
+ * A página do canal é acessível mesmo quando o player do YouTube bloqueia IPs
+ * de datacenter ("Sign in to confirm you're not a bot"). Canais sem a aba Live
+ * (ex.: só vídeos gravados) recebem um conjunto vazio confiável.
+ */
+async function fetchChannelLiveInfo(channelId: string): Promise<ChannelLiveInfo> {
+  try {
+    const html = await fetchText(`https://www.youtube.com/channel/${channelId}/streams`);
+    const initialData = extractBalancedJson(html, 'var ytInitialData = ');
+    if (!initialData) return { ids: new Set(), reliable: false };
+    const tabs: Record<string, any>[] = [];
+    collectTabRenderers(initialData, tabs);
+    if (tabs.length === 0) return { ids: new Set(), reliable: false };
+    const selected = tabs.find(tab => tab.selected === true);
+    if (selected && isStreamsTab(selected)) {
+      const videos: TabVideo[] = [];
+      collectTabVideos(selected.content, videos);
+      return { ids: new Set(videos.map(video => video.videoId)), reliable: true };
+    }
+    // Sem aba de transmissões no canal → nenhum vídeo dele é live/VOD.
+    if (!tabs.some(isStreamsTab)) return { ids: new Set(), reliable: true };
+    return { ids: new Set(), reliable: false };
+  } catch {
+    return { ids: new Set(), reliable: false };
+  }
+}
+
 const RELATIVE_UNIT_MS: Record<string, number> = {
   minute: 60_000,
   hour: 3_600_000,
@@ -560,44 +621,229 @@ export async function fetchVideoLiveStatus(
   return isLivePlayerData(data);
 }
 
+/** Instâncias públicas do Invidious (fallback de descrição quando o player bloqueia). */
+const INVIDIOUS_DETAIL_HOSTS = [
+  'yt.chocolatemoo53.com',
+  'inv.nadeko.net',
+  'invidious.nerdvpn.de',
+  'invidious.protokolla.fi',
+  'invidious.f5.si',
+];
+const INVIDIOUS_DETAIL_TIMEOUT_MS = 10_000;
+
+function decodeHtmlEntities(input: string): string {
+  return input.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+    const lower = entity.toLowerCase();
+    if (lower.startsWith('#x')) {
+      const code = parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    if (lower.startsWith('#')) {
+      const code = parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    switch (lower) {
+      case 'amp':
+        return '&';
+      case 'lt':
+        return '<';
+      case 'gt':
+        return '>';
+      case 'quot':
+        return '"';
+      case 'apos':
+        return "'";
+      case 'nbsp':
+        return ' ';
+      default:
+        return match;
+    }
+  });
+}
+
 /**
- * Busca título + descrição COMPLETA + data exata de um vídeo via
- * API innertube (funciona mesmo para vídeos fora do RSS).
- * Retorna null quando o vídeo está indisponível.
+ * Converte `descriptionHtml` do Invidious em texto puro preservando os links
+ * (necessários para achar PokéPastes, códigos e tweets) e as quebras de linha
+ * dos capítulos.
+ */
+function invidiousHtmlToDescription(html: string): string {
+  if (!html) return '';
+  const text = html
+    .replace(/<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>[\s\S]*?<\/a>/gi, (_match, href: string) => href)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li)>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+  return decodeHtmlEntities(text)
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function attemptInvidiousVideo(
+  host: string,
+  videoId: string,
+  externalSignal: AbortSignal
+): Promise<FeedVideo | null> {
+  if (externalSignal.aborted) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), INVIDIOUS_DETAIL_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  externalSignal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(
+      `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`,
+      {
+        headers: { accept: 'application/json', ...HEADERS },
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const data = (await res.json()) as Record<string, any>;
+    if (!data || data.error) return null;
+    const title = typeof data.title === 'string' ? data.title : '';
+    if (!title) return null;
+    const rawDescription =
+      typeof data.description === 'string' && data.description.trim()
+        ? data.description
+        : invidiousHtmlToDescription(String(data.descriptionHtml ?? ''));
+    const publishedRaw = Number(data.published);
+    if (!Number.isFinite(publishedRaw) || publishedRaw <= 0) return null;
+    const publishedDate = new Date(
+      publishedRaw > 1e12 ? publishedRaw : publishedRaw * 1000
+    );
+    if (Number.isNaN(publishedDate.getTime())) return null;
+    const thumbs = Array.isArray(data.videoThumbnails)
+      ? (data.videoThumbnails as { url?: unknown; width?: unknown }[])
+      : [];
+    let bestThumb = '';
+    let bestWidth = -1;
+    for (const thumb of thumbs) {
+      const url = typeof thumb?.url === 'string' ? thumb.url : '';
+      const width = Number(thumb?.width ?? 0);
+      if (url && width > bestWidth) {
+        bestThumb = url;
+        bestWidth = width;
+      }
+    }
+    return {
+      videoId,
+      title,
+      description: rawDescription,
+      publishedAt: publishedDate.toISOString(),
+      thumbnailUrl: bestThumb || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      ...(data.liveNow === true || data.isPostLiveDvr === true
+        ? { isLiveContent: true }
+        : {}),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    externalSignal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Descrição/data via Invidious (hosts com API pública e CORS aberto). */
+async function fetchInvidiousVideoDetails(videoId: string): Promise<FeedVideo | null> {
+  const primary = await attemptInvidiousVideo(
+    INVIDIOUS_DETAIL_HOSTS[0],
+    videoId,
+    new AbortController().signal
+  );
+  if (primary) return primary;
+  const rest = INVIDIOUS_DETAIL_HOSTS.slice(1);
+  if (rest.length === 0) return null;
+  const controllers = rest.map(() => new AbortController());
+  return new Promise<FeedVideo | null>(resolve => {
+    let pending = rest.length;
+    let settled = false;
+    rest.forEach((host, index) => {
+      attemptInvidiousVideo(host, videoId, controllers[index].signal)
+        .then(video => {
+          if (settled) return;
+          if (video) {
+            settled = true;
+            for (const controller of controllers) controller.abort();
+            resolve(video);
+          }
+        })
+        .finally(() => {
+          pending--;
+          if (pending === 0 && !settled) {
+            settled = true;
+            resolve(null);
+          }
+        });
+    });
+  });
+}
+
+function feedVideoFromPlayer(
+  videoId: string,
+  data: Record<string, any>
+): FeedVideo | null {
+  const details = data.videoDetails;
+  if (!details || typeof details.shortDescription !== 'string') return null;
+
+  const publishDate = data?.microformat?.playerMicroformatRenderer?.publishDate;
+  if (typeof publishDate !== 'string') return null;
+  const publishedAt = new Date(publishDate);
+  if (Number.isNaN(publishedAt.getTime())) return null;
+
+  const thumbnails = details?.thumbnail?.thumbnails as { url?: string }[] | undefined;
+  const thumbUrl =
+    Array.isArray(thumbnails) && thumbnails.length > 0
+      ? thumbnails[thumbnails.length - 1].url
+      : undefined;
+
+  return {
+    videoId,
+    title: typeof details.title === 'string' ? details.title : '',
+    description: details.shortDescription,
+    publishedAt: publishedAt.toISOString(),
+    thumbnailUrl: thumbUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    isLiveContent: isLivePlayerData(data),
+  };
+}
+
+/** Uma falha do player em IP de servidor (LOGIN_REQUIRED) desliga as tentativas seguintes. */
+let youtubeDetailsBlocked = false;
+let youtubeDetailsFailures = 0;
+
+/**
+ * Busca título + descrição COMPLETA + data de um vídeo (inclusive fora do RSS).
+ *
+ * Usa o player do YouTube quando acessível; em IPs de datacenter o player
+ * responde LOGIN_REQUIRED ("confirme que você não é um robô"), então cai para
+ * o Invidious, que devolve descrição e data sem passar pelo player.
  */
 export async function fetchVideoDetails(
   videoId: string,
   creds: InnertubeCreds | null
 ): Promise<FeedVideo | null> {
-  try {
-    const data = await fetchPlayerData(videoId, creds);
-    if (!data) return null;
-
-    const details = data.videoDetails;
-    if (!details || typeof details.shortDescription !== 'string') return null;
-
-    const publishDate = data?.microformat?.playerMicroformatRenderer?.publishDate;
-    if (typeof publishDate !== 'string') return null;
-    const publishedAt = new Date(publishDate);
-    if (Number.isNaN(publishedAt.getTime())) return null;
-
-    const thumbnails = details?.thumbnail?.thumbnails as { url?: string }[] | undefined;
-    const thumbUrl =
-      Array.isArray(thumbnails) && thumbnails.length > 0
-        ? thumbnails[thumbnails.length - 1].url
-        : undefined;
-
-    return {
-      videoId,
-      title: typeof details.title === 'string' ? details.title : '',
-      description: details.shortDescription,
-      publishedAt: publishedAt.toISOString(),
-      thumbnailUrl: thumbUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      isLiveContent: isLivePlayerData(data),
-    };
-  } catch {
-    return null;
+  if (!youtubeDetailsBlocked) {
+    try {
+      const data = await fetchPlayerData(videoId, creds);
+      const video = data ? feedVideoFromPlayer(videoId, data) : null;
+      if (video) {
+        youtubeDetailsFailures = 0;
+        return video;
+      }
+      youtubeDetailsFailures++;
+      const status = data?.playabilityStatus?.status;
+      if (status === 'LOGIN_REQUIRED' || youtubeDetailsFailures >= 2) {
+        youtubeDetailsBlocked = true;
+      }
+    } catch {
+      youtubeDetailsFailures++;
+      if (youtubeDetailsFailures >= 2) youtubeDetailsBlocked = true;
+    }
   }
+  return fetchInvidiousVideoDetails(videoId);
 }
 
 /**
@@ -641,7 +887,10 @@ export async function fetchChannelAllVideos(
   opts: DeepFetchOptions,
   liveStatusCache: Record<string, boolean> = {}
 ): Promise<FeedVideo[]> {
-  const rss = await fetchChannelFeed(channelId);
+  const [rss, liveInfo] = await Promise.all([
+    fetchChannelFeed(channelId),
+    fetchChannelLiveInfo(channelId),
+  ]);
 
   // Saída antecipada da busca profunda: RSS já cobre a janela.
   const needsDiscovery = !rssCoversWindow(rss, FEED_CONFIG.since);
@@ -658,9 +907,30 @@ export async function fetchChannelAllVideos(
     }
   }
 
-  // Lives e VODs de live não entram no feed. O RSS não informa isso, então
-  // consulta o player só para os IDs ainda sem status no cache.
-  const pendingLive = rss.filter(video => liveStatusCache[video.videoId] === undefined);
+  // Lives e VODs de live não entram no feed. A aba "Live" do canal resolve o
+  // status sem depender do player (que bloqueia IPs de datacenter); quando ela
+  // não está disponível, consulta o player só para os IDs ainda sem cache.
+  const applyLiveStatus = (
+    videoId: string,
+    target: { isLiveContent?: boolean }
+  ): void => {
+    if (liveStatusCache[videoId] === true) {
+      target.isLiveContent = true;
+      return;
+    }
+    if (liveInfo.reliable) {
+      const live = liveInfo.ids.has(videoId);
+      liveStatusCache[videoId] = live;
+      target.isLiveContent = live;
+      return;
+    }
+    const cached = liveStatusCache[videoId];
+    if (typeof cached === 'boolean') target.isLiveContent = cached;
+  };
+
+  const pendingLive = liveInfo.reliable
+    ? []
+    : rss.filter(video => liveStatusCache[video.videoId] === undefined);
   if (pendingLive.length > 0) {
     if (!creds) {
       try {
@@ -679,10 +949,7 @@ export async function fetchChannelAllVideos(
       });
     }
   }
-  for (const video of rss) {
-    const live = liveStatusCache[video.videoId];
-    if (typeof live === 'boolean') video.isLiveContent = live;
-  }
+  for (const video of rss) applyLiveStatus(video.videoId, video);
 
   if (!needsDiscovery) return rss;
 
@@ -717,10 +984,17 @@ export async function fetchChannelAllVideos(
         batch.map(item => fetchVideoDetails(item.videoId, activeCreds))
       );
       for (const video of results) {
-        if (video) deep.push(video);
-        if (video && typeof video.isLiveContent === 'boolean') {
+        if (!video) continue;
+        if (liveStatusCache[video.videoId] === true) {
+          video.isLiveContent = true;
+        } else if (liveInfo.reliable) {
+          const live = liveInfo.ids.has(video.videoId);
+          video.isLiveContent = live;
+          liveStatusCache[video.videoId] = live;
+        } else if (typeof video.isLiveContent === 'boolean') {
           liveStatusCache[video.videoId] = video.isLiveContent;
         }
+        deep.push(video);
       }
     }
   }
