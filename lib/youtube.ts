@@ -201,15 +201,25 @@ function findJsonObjectEnd(text: string, start: number): number {
  * pública do vídeo continua acessível e traz `ytInitialPlayerResponse` com
  * `videoDetails.isLiveContent` e `microformat.liveBroadcastDetails`.
  *
- * A página inteira passa de 1 MB, então a leitura em streaming é encerrada
- * assim que o bloco JSON do player fecha (ele aparece no início do HTML).
+ * Em IPs de datacenter o player da página também pode vir sem `videoDetails`;
+ * nesse caso `needInitialData` segue lendo até `ytInitialData`, que traz
+ * título, descrição completa (com URLs dos `commandRuns`), data e miniaturas.
+ * A página passa de 1 MB, então a leitura em streaming para assim que os
+ * blocos necessários fecham.
  */
 const WATCH_PLAYER_MARKER = 'ytInitialPlayerResponse = ';
-const WATCH_MAX_BYTES = 8 * 1024 * 1024;
+const WATCH_DATA_MARKER = 'var ytInitialData = ';
+const WATCH_MAX_BYTES = 6 * 1024 * 1024;
 
-async function fetchWatchPlayerResponse(
-  videoId: string
-): Promise<Record<string, any> | null> {
+interface WatchPageData {
+  player: Record<string, any> | null;
+  initialData: Record<string, any> | null;
+}
+
+async function fetchWatchPage(
+  videoId: string,
+  needInitialData: boolean
+): Promise<WatchPageData> {
   const startedAt = Date.now();
   const elapsed = () => Date.now() - startedAt;
   const controller = new AbortController();
@@ -222,14 +232,42 @@ async function fetchWatchPlayerResponse(
     if (!res.ok) {
       console.warn('[yt-watch] status', res.status, videoId, `${elapsed()}ms`);
       await res.body?.cancel().catch(() => undefined);
-      return null;
+      return { player: null, initialData: null };
     }
-    if (!res.body) return null;
+    if (!res.body) return { player: null, initialData: null };
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let html = '';
     let bytes = 0;
+    let player: Record<string, any> | null = null;
+    let playerChecked = false;
+    let initialData: Record<string, any> | null = null;
+    let dataChecked = false;
+
+    const tryParseAt = (
+      marker: string
+    ): { found: boolean; checked: boolean; value: Record<string, any> | null } => {
+      const markerAt = html.indexOf(marker);
+      if (markerAt < 0) return { found: false, checked: false, value: null };
+      const open = markerAt + marker.length;
+      const end = findJsonObjectEnd(html, open);
+      if (end < 0) return { found: true, checked: false, value: null };
+      try {
+        const parsed = JSON.parse(html.slice(open, end + 1));
+        return {
+          found: true,
+          checked: true,
+          value:
+            parsed && typeof parsed === 'object'
+              ? (parsed as Record<string, any>)
+              : null,
+        };
+      } catch {
+        return { found: true, checked: true, value: null };
+      }
+    };
+
     try {
       while (bytes < WATCH_MAX_BYTES) {
         const { done, value } = await reader.read();
@@ -238,35 +276,48 @@ async function fetchWatchPlayerResponse(
           bytes += value.byteLength;
           html += decoder.decode(value, { stream: true });
         }
-        const markerAt = html.indexOf(WATCH_PLAYER_MARKER);
-        if (markerAt < 0) continue;
-        const open = markerAt + WATCH_PLAYER_MARKER.length;
-        const end = findJsonObjectEnd(html, open);
-        if (end < 0) continue;
-        try {
-          const parsed = JSON.parse(html.slice(open, end + 1));
-          console.log(
-            '[yt-watch] ok',
-            videoId,
-            `${elapsed()}ms`,
-            `${Math.round(bytes / 1024)}KB`,
-            parsed?.videoDetails ? 'details' : 'sem-details'
-          );
-          return parsed && typeof parsed === 'object'
-            ? (parsed as Record<string, any>)
-            : null;
-        } catch {
-          console.warn('[yt-watch] json invalido', videoId, `${elapsed()}ms`);
-          return null;
+        if (!playerChecked) {
+          const parsed = tryParseAt(WATCH_PLAYER_MARKER);
+          if (parsed.checked) {
+            player = parsed.value;
+            playerChecked = true;
+            if (player?.videoDetails || !needInitialData) {
+              console.log(
+                '[yt-watch] ok',
+                videoId,
+                `${elapsed()}ms`,
+                `${Math.round(bytes / 1024)}KB`,
+                player?.videoDetails ? 'details' : 'sem-details'
+              );
+              return { player, initialData: null };
+            }
+          }
+        }
+        if (needInitialData && !dataChecked) {
+          const parsed = tryParseAt(WATCH_DATA_MARKER);
+          if (parsed.checked) {
+            initialData = parsed.value;
+            dataChecked = true;
+            console.log(
+              '[yt-watch] ok',
+              videoId,
+              `${elapsed()}ms`,
+              `${Math.round(bytes / 1024)}KB`,
+              'ytInitialData'
+            );
+            return { player, initialData };
+          }
         }
       }
       console.warn(
         '[yt-watch] sem player',
         videoId,
         `${elapsed()}ms`,
-        `${Math.round(bytes / 1024)}KB`
+        `${Math.round(bytes / 1024)}KB`,
+        `player=${playerChecked ? (player ? 'sim' : 'vazio') : 'nao'}`,
+        `data=${dataChecked ? (initialData ? 'sim' : 'vazio') : 'nao'}`
       );
-      return null;
+      return { player, initialData };
     } finally {
       await reader.cancel().catch(() => undefined);
     }
@@ -277,7 +328,7 @@ async function fetchWatchPlayerResponse(
       error instanceof Error ? error.message : error,
       `${elapsed()}ms`
     );
-    return null;
+    return { player: null, initialData: null };
   } finally {
     clearTimeout(timer);
   }
@@ -614,12 +665,13 @@ let innertubePlayerUnavailable = false;
 /**
  * Resposta crua do player (null quando o YouTube falha). Tenta a API innertube
  * e, se ela recusar/não trouxer `videoDetails` (comum em IPs de servidor),
- * lê o player response da página pública `/watch`.
+ * lê a página pública `/watch`.
  */
-async function fetchPlayerData(
+async function fetchPlayerAndWatch(
   videoId: string,
-  creds: InnertubeCreds | null
-): Promise<Record<string, any> | null> {
+  creds: InnertubeCreds | null,
+  needInitialData = false
+): Promise<WatchPageData> {
   if (creds && !innertubePlayerUnavailable) {
     try {
       const data = (await postJson(
@@ -633,13 +685,20 @@ async function fetchPlayerData(
           racyCheckOk: true,
         }
       )) as Record<string, any>;
-      if (data?.videoDetails) return data;
+      if (data?.videoDetails) return { player: data, initialData: null };
       innertubePlayerUnavailable = true;
     } catch {
       innertubePlayerUnavailable = true;
     }
   }
-  return fetchWatchPlayerResponse(videoId);
+  return fetchWatchPage(videoId, needInitialData);
+}
+
+async function fetchPlayerData(
+  videoId: string,
+  creds: InnertubeCreds | null
+): Promise<Record<string, any> | null> {
+  return (await fetchPlayerAndWatch(videoId, creds)).player;
 }
 
 /**
@@ -828,6 +887,156 @@ async function fetchInvidiousVideoDetails(videoId: string): Promise<FeedVideo | 
   });
 }
 
+/** Primeiro resultado não nulo de `pick` percorrendo a árvore JSON. */
+function findFirstJson<T>(
+  node: unknown,
+  pick: (obj: Record<string, any>) => T | null
+): T | null {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findFirstJson(item, pick);
+      if (hit !== null) return hit;
+    }
+    return null;
+  }
+  const obj = node as Record<string, any>;
+  const hit = pick(obj);
+  if (hit !== null) return hit;
+  for (const value of Object.values(obj)) {
+    const nested = findFirstJson(value, pick);
+    if (nested !== null) return nested;
+  }
+  return null;
+}
+
+/** URL externa de um comando do YouTube (desfaz `/redirect?q=...`). */
+function externalUrlFromCommand(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw || raw.startsWith('/')) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw, 'https://www.youtube.com');
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return null;
+  let resolved = parsed;
+  if (/(^|\.)youtube\.com$/i.test(parsed.hostname) && parsed.pathname === '/redirect') {
+    const target = parsed.searchParams.get('q');
+    if (!target) return null;
+    try {
+      resolved = new URL(target);
+    } catch {
+      return null;
+    }
+    if (!/^https?:$/.test(resolved.protocol)) return null;
+    if (/(^|\.)(youtube\.com|youtu\.be)$/i.test(resolved.hostname)) return null;
+    return target;
+  }
+  if (/(^|\.)(youtube\.com|youtu\.be)$/i.test(resolved.hostname)) return null;
+  return raw;
+}
+
+/**
+ * Descrição renderizada do player: o texto visível trunca links, mas os
+ * `commandRuns` trazem a URL completa; substitui cada trecho pela URL real.
+ */
+function attributedDescriptionText(attr: Record<string, any>): string {
+  const content = typeof attr?.content === 'string' ? attr.content : '';
+  if (!content) return '';
+  const runs = Array.isArray(attr.commandRuns) ? attr.commandRuns : [];
+  const edits: Array<{ start: number; length: number; replace: string }> = [];
+  for (const run of runs) {
+    const start = Number(run?.startIndex);
+    const length = Number(run?.length);
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(length) ||
+      start < 0 ||
+      length <= 0 ||
+      start + length > content.length
+    ) {
+      continue;
+    }
+    const command = run?.onTap?.innertubeCommand;
+    const rawUrl =
+      command?.urlEndpoint?.url ??
+      command?.commandMetadata?.webCommandMetadata?.url;
+    const external = externalUrlFromCommand(rawUrl);
+    if (external) edits.push({ start, length, replace: external });
+  }
+  edits.sort((a, b) => b.start - a.start);
+  let out = content;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.replace + out.slice(edit.start + edit.length);
+  }
+  return out.trim();
+}
+
+function parseWatchDate(raw: string): string | null {
+  if (!raw) return null;
+  const exact = raw.match(/\b([A-Z][a-z]{2,8}\s+\d{1,2},\s+\d{4})\b/);
+  const parsed = new Date(exact ? exact[1] : raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+/**
+ * Extrai título, descrição e data do `ytInitialData` da página `/watch`.
+ * Usado quando o player vem sem `videoDetails` (IP de datacenter).
+ */
+function feedVideoFromWatchData(
+  videoId: string,
+  player: Record<string, any> | null,
+  initialData: Record<string, any> | null
+): FeedVideo | null {
+  if (!initialData) return null;
+  const primary = findFirstJson(initialData, obj => {
+    const renderer = obj?.videoPrimaryInfoRenderer;
+    if (!renderer || typeof renderer !== 'object') return null;
+    const titleRuns = Array.isArray(renderer.title?.runs) ? renderer.title.runs : [];
+    const title = (
+      titleRuns.map((run: any) => (typeof run?.text === 'string' ? run.text : '')).join('') ||
+      (typeof renderer.title?.simpleText === 'string' ? renderer.title.simpleText : '')
+    ).trim();
+    const dateRaw =
+      typeof renderer.dateText?.simpleText === 'string' ? renderer.dateText.simpleText : '';
+    if (!title && !dateRaw) return null;
+    return { title, dateRaw };
+  });
+  if (!primary) return null;
+  const publishedAt = parseWatchDate(primary.dateRaw);
+  if (!primary.title || !publishedAt) return null;
+
+  const attributed = findFirstJson(initialData, obj => {
+    const attr = obj?.attributedDescription;
+    if (!attr || typeof attr !== 'object' || typeof attr.content !== 'string') return null;
+    return attr as Record<string, any>;
+  });
+  let description = attributed ? attributedDescriptionText(attributed) : '';
+  if (!description) {
+    const plain = findFirstJson(initialData, obj => {
+      const desc = obj?.videoSecondaryInfoRenderer?.description;
+      if (!desc || typeof desc !== 'object') return null;
+      if (typeof desc.simpleText === 'string') return desc.simpleText as string;
+      if (Array.isArray(desc.runs)) {
+        return desc.runs
+          .map((run: any) => (typeof run?.text === 'string' ? run.text : ''))
+          .join('');
+      }
+      return null;
+    });
+    if (plain) description = plain.trim();
+  }
+  return {
+    videoId,
+    title: primary.title,
+    description,
+    publishedAt,
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    ...(player && isLivePlayerData(player) ? { isLiveContent: true } : {}),
+  };
+}
+
 function feedVideoFromPlayer(
   videoId: string,
   data: Record<string, any>
@@ -874,23 +1083,24 @@ export async function fetchVideoDetails(
   const startedAt = Date.now();
   if (!youtubeDetailsBlocked) {
     try {
-      const data = await fetchPlayerData(videoId, creds);
-      const video = data ? feedVideoFromPlayer(videoId, data) : null;
+      const { player, initialData } = await fetchPlayerAndWatch(videoId, creds, true);
+      const video =
+        (player ? feedVideoFromPlayer(videoId, player) : null) ??
+        feedVideoFromWatchData(videoId, player, initialData);
       if (video) {
         youtubeDetailsFailures = 0;
         return video;
       }
       youtubeDetailsFailures++;
-      const status = data?.playabilityStatus?.status;
+      const status = player?.playabilityStatus?.status;
       console.warn(
         '[yt-details] player sem video',
         videoId,
         status ?? 'null',
+        initialData ? 'com-data' : 'sem-data',
         `${Date.now() - startedAt}ms`
       );
-      if (status === 'LOGIN_REQUIRED' || youtubeDetailsFailures >= 2) {
-        youtubeDetailsBlocked = true;
-      }
+      if (youtubeDetailsFailures >= 2) youtubeDetailsBlocked = true;
     } catch (error) {
       youtubeDetailsFailures++;
       console.warn(
