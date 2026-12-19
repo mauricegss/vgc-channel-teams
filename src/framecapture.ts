@@ -923,6 +923,15 @@ async function processJob(
         break;
       }
     }
+    // Sonda completa só com uma das abas: varreu o trecho todo e a outra aba
+    // não apareceu. Registra o miss (nova tentativa em 7 dias) para não ficar
+    // re-varrendo o mesmo vídeo em todas as rodadas.
+    if (!missed && job.probe) {
+      const existingTabs = existingByWindow.get(0) ?? new Set<TeamTab>();
+      const capturedTabs = capturedByWindow.get(0) ?? new Set<TeamTab>();
+      const complete = TABS.every(tab => existingTabs.has(tab) || capturedTabs.has(tab));
+      if (!complete) missed = true;
+    }
     if (missed) await reportMiss(job.videoId);
     else await clearScanProgress(job);
   }

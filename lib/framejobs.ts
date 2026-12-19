@@ -108,8 +108,13 @@ export function pendingFrameJobs(
 
   for (const [videoId, probe] of Object.entries(meta.frameProbes ?? {})) {
     if (misses[videoId]) continue;
-    const any = TABS.some(tab => frameExists(frameFileName(videoId, 0, tab, false)));
-    if (any) continue;
+    const existing = existingNames(videoId, [{ start: 0, end: ORPHAN_PROBE_END_S }]);
+    // A sonda só termina com as duas abas (Moves & More + Stats). Um print
+    // isolado pode ser resultado de uma rodada interrompida no meio da varredura.
+    const complete = TABS.every(tab =>
+      existing.includes(frameFileName(videoId, 0, tab, false))
+    );
+    if (complete) continue;
     const saved = jobProgress(videoId);
     jobs.push({
       videoId,
@@ -118,7 +123,7 @@ export function pendingFrameJobs(
       windows: [],
       probe: true,
       probeEndSeconds: ORPHAN_PROBE_END_S,
-      existing: [],
+      existing,
       ...(saved ? { progress: saved } : {}),
     });
   }

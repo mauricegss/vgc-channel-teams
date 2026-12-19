@@ -9,7 +9,7 @@ import { buildTeamWindowsForRefs } from './videoframes';
 import type { TeamFramePair } from './videoframes';
 import { frameExists, refreshFrameIndex } from './framestore';
 import { activeFrameMisses, storedImagesForWindows } from './framejobs';
-import { ORPHAN_PROBE_END_S } from './framepixels';
+import { ORPHAN_PROBE_END_S, TABS, frameFileName } from './framepixels';
 import { DEEP_FETCH_CONFIG, isWithinFeedWindow } from './config';
 import {
   acquireSyncLock,
@@ -20,6 +20,8 @@ import {
   saveFavorites,
   loadMeta,
   loadFrameMisses,
+  saveFrameProgress,
+  loadFrameProgress,
   loadSeenVideos,
   saveChannels,
   saveTeams,
@@ -483,12 +485,12 @@ export async function runSync(username: string): Promise<SyncResult> {
           return false;
         }
         const existing = teamsByVideo.get(videoId) ?? [];
-        // Card existente só volta para a sonda se ficou sem nenhum print
-        // (ex.: print de build antigo que não existe no armazenamento atual).
-        return (
-          existing.length === 0 ||
-          existing.every(team => (team.teamImages?.length ?? 0) === 0)
-        );
+        if (existing.length === 0) return true;
+        if (existing.every(team => (team.teamImages?.length ?? 0) === 0)) return true;
+        // Card que já existe mas só tem um dos prints (ex.: sonda antiga que
+        // parou depois de achar a aba Moves): volta para a sonda até completar
+        // Moves & More + Stats.
+        return TABS.some(tab => !frameExists(frameFileName(videoId, 0, tab, false)));
       });
 
       // Sondas antigas saem do escopo (canal removido, fora da janela de
@@ -503,6 +505,7 @@ export async function runSync(username: string): Promise<SyncResult> {
           delete frameProbes[videoId];
         }
       }
+      const addedProbes: string[] = [];
       for (const { video, channel } of wantedOrphans) {
         if (frameProbes[video.videoId]) continue;
         frameProbes[video.videoId] = {
@@ -514,6 +517,19 @@ export async function runSync(username: string): Promise<SyncResult> {
           thumbnailUrl: video.thumbnailUrl,
           publishedAt: video.publishedAt,
         };
+        addedProbes.push(video.videoId);
+      }
+      if (addedProbes.length > 0) {
+        // Sondas reabertas podem ter progresso antigo salvo num ponto depois
+        // da tela que falta; recomeça a varredura do início.
+        const progress = await loadFrameProgress(username);
+        let changed = false;
+        for (const videoId of addedProbes) {
+          if (!progress[videoId]) continue;
+          delete progress[videoId];
+          changed = true;
+        }
+        if (changed) await saveFrameProgress(username, progress);
       }
 
       // refs de todos os vídeos da fila + os vistos agora, para o índice do
@@ -566,10 +582,13 @@ export async function runSync(username: string): Promise<SyncResult> {
           storedImagesForWindows(probe.videoId, [{ start: 0, end: ORPHAN_PROBE_END_S }])[0] ??
           [];
         if (images.length === 0) continue;
-        delete frameProbes[probe.videoId];
+        const complete = TABS.every(tab =>
+          frameExists(frameFileName(probe.videoId, 0, tab, false))
+        );
+        framesByVideo.set(probe.videoId, [{ images }]);
+        if (complete) delete frameProbes[probe.videoId];
         const channel = channelsById.get(probe.channelId);
         if (!channel) continue;
-        framesByVideo.set(probe.videoId, [{ images }]);
         resolvedProbes.push({ probe, channel, images });
       }
     }
