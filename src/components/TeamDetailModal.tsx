@@ -78,7 +78,9 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
         role="dialog"
         aria-modal="true"
         aria-label={`Detalhes do time: ${team.videoTitle}`}
-        className="glass relative flex h-[min(88dvh,820px)] w-full max-w-6xl flex-col overflow-hidden rounded-none border-ink-700/70 bg-ink-900/95 shadow-2xl sm:rounded-2xl"
+        className={`glass relative flex w-full max-w-6xl flex-col overflow-hidden rounded-none border-ink-700/70 bg-ink-900/95 shadow-2xl sm:rounded-2xl ${
+          hasImages ? 'h-[min(88dvh,820px)]' : 'max-h-[min(88dvh,820px)]'
+        }`}
         onClick={e => e.stopPropagation()}
       >
         {/* Cabeçalho */}
