@@ -22,7 +22,7 @@ const RefreshIcon = () => (
   <svg
     viewBox="0 0 24 24"
     aria-hidden="true"
-    className="h-3.5 w-3.5"
+    className="h-3.5 w-3.5 shrink-0"
     fill="none"
     stroke="currentColor"
     strokeWidth="2"
@@ -39,7 +39,7 @@ const StarIcon = () => (
   <svg
     viewBox="0 0 24 24"
     aria-hidden="true"
-    className="h-3.5 w-3.5"
+    className="h-3.5 w-3.5 shrink-0"
     fill="none"
     stroke="currentColor"
     strokeWidth="1.8"
@@ -50,8 +50,9 @@ const StarIcon = () => (
 );
 
 /**
- * Topbar enxuta: marca, status do sync, sincronizar, canais e (no mobile)
- * acesso aos favoritos. Feed e favoritos ficam nas duas colunas abaixo.
+ * Topbar enxuta: no desktop tudo em uma linha; no mobile a primeira linha
+ * mostra marca, status do sync e conta, e a segunda distribui as ações
+ * (sincronizar, canais e favoritos) em botões de toque confortáveis.
  */
 const TopBar = ({
   user,
@@ -84,8 +85,9 @@ const TopBar = ({
     .join(' · ');
 
   return (
-    <header className="relative z-40 flex h-12 shrink-0 items-center gap-2 border-b border-ink-800/70 bg-ink-950/80 px-3 backdrop-blur-xl sm:px-4">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="relative z-40 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1.5 border-b border-ink-800/70 bg-ink-950/80 px-3 py-2 backdrop-blur-xl sm:flex sm:h-12 sm:gap-2 sm:px-4 sm:py-0">
+      {/* Marca */}
+      <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
         <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-linear-to-br from-accent to-accent-2">
           <svg
             viewBox="0 0 24 24"
@@ -106,57 +108,64 @@ const TopBar = ({
         </span>
       </div>
 
-      <div className="flex-1" />
-
+      {/* Status do sync */}
       <div
-        className="hidden items-center gap-1.5 xl:flex"
+        className="col-start-2 row-start-1 flex items-center gap-1.5 justify-self-end sm:order-2 sm:ml-auto"
         title={statusTitle}
       >
         <span
-          className={`h-1.5 w-1.5 rounded-full ${
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
             syncing ? 'animate-pulse bg-accent-2' : errorCount > 0 ? 'bg-amber-400' : 'bg-emerald-400'
           }`}
         />
-        <span className="text-[10px] text-slate-500">
+        <span className="whitespace-nowrap text-[10px] text-slate-500">
           {syncing ? 'sincronizando…' : `sync ${formatRelative(meta.lastSyncAt)}`}
         </span>
       </div>
 
-      <button
-        type="button"
-        onClick={() => void onSync()}
-        disabled={syncing || channels.length === 0}
-        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-linear-to-r from-accent via-[#6d7dff] to-accent-2 px-2.5 text-[10px] font-bold text-ink-950 transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-        title={channels.length === 0 ? 'Adicione um canal primeiro' : 'Buscar times novos agora'}
-        aria-label={syncing ? 'Sincronizando' : 'Sincronizar agora'}
-      >
-        {syncing ? (
-          <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-ink-950/30 border-t-ink-950" />
-        ) : (
-          <RefreshIcon />
-        )}
-        <span className="hidden sm:inline">{syncing ? 'Sincronizando' : 'Sincronizar'}</span>
-      </button>
+      {/* Ações: no mobile ocupam a segunda linha; no desktop ficam inline */}
+      <div className="col-span-3 row-start-2 grid grid-cols-3 gap-2 sm:contents">
+        <button
+          type="button"
+          onClick={() => void onSync()}
+          disabled={syncing || channels.length === 0}
+          className="inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg bg-linear-to-r from-accent via-[#6d7dff] to-accent-2 px-1.5 text-[10px] font-bold text-ink-950 transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 sm:order-3 sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5"
+          title={channels.length === 0 ? 'Adicione um canal primeiro' : 'Buscar times novos agora'}
+          aria-label={syncing ? 'Sincronizando' : 'Sincronizar agora'}
+        >
+          {syncing ? (
+            <span className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-ink-950/30 border-t-ink-950" />
+          ) : (
+            <RefreshIcon />
+          )}
+          <span className="truncate">{syncing ? 'Buscando' : 'Sincronizar'}</span>
+        </button>
 
-      <ChannelsMenu
-        channels={channels}
-        meta={meta}
-        syncing={syncing}
-        onAdd={onAddChannel}
-        onRemove={onRemoveChannel}
-      />
+        <ChannelsMenu
+          className="min-w-0 sm:order-4"
+          channels={channels}
+          meta={meta}
+          syncing={syncing}
+          onAdd={onAddChannel}
+          onRemove={onRemoveChannel}
+        />
 
-      <AccountButton user={user} onLogout={onLogout} />
+        <button
+          type="button"
+          onClick={onOpenFavorites}
+          className="inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-ink-700/80 bg-ink-800/50 px-1.5 text-[10px] font-semibold text-slate-300 transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-white sm:order-6 sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2 lg:hidden"
+          aria-label={`Abrir favoritos (${favoriteCount})`}
+        >
+          <StarIcon />
+          <span className="truncate sm:hidden">Favoritos</span>
+          <span className="tabular-nums">{favoriteCount}</span>
+        </button>
+      </div>
 
-      <button
-        type="button"
-        onClick={onOpenFavorites}
-        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-ink-700/80 bg-ink-800/50 px-2 text-[10px] font-semibold text-slate-300 transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-white lg:hidden"
-        aria-label={`Abrir favoritos (${favoriteCount})`}
-      >
-        <StarIcon />
-        <span className="tabular-nums">{favoriteCount}</span>
-      </button>
+      {/* Conta */}
+      <div className="col-start-3 row-start-1 justify-self-end sm:order-5">
+        <AccountButton user={user} onLogout={onLogout} />
+      </div>
     </header>
   );
 };

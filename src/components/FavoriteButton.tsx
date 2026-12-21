@@ -39,8 +39,8 @@ const FavoriteButton = ({
 
   const sizing =
     size === 'sm'
-      ? 'h-6 w-6 rounded-md [&>svg]:h-3.5 [&>svg]:w-3.5'
-      : 'h-7 w-7 rounded-lg [&>svg]:h-4 [&>svg]:w-4';
+      ? 'h-8 w-8 rounded-md [&>svg]:h-4 [&>svg]:w-4 sm:h-6 sm:w-6 sm:[&>svg]:h-3.5 sm:[&>svg]:w-3.5'
+      : 'h-8 w-8 rounded-lg [&>svg]:h-4 [&>svg]:w-4 sm:h-7 sm:w-7';
 
   return (
     <button

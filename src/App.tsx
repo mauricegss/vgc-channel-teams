@@ -307,10 +307,13 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
           setNotice('Esse canal já está na lista.');
           return;
         }
+        // Fecha o painel antes do sync (que pode encadear várias rodadas).
+        void runSync();
         setNotice('Canal adicionado! Buscando os times mais recentes…');
-        await runSync();
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Erro ao adicionar o canal.');
+        const message = e instanceof Error ? e.message : 'Erro ao adicionar o canal.';
+        setError(message);
+        throw e instanceof Error ? e : new Error(message);
       }
     },
     [runSync]
@@ -384,7 +387,7 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         {/* Feed (coluna principal) */}
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <PanelHeader title="Feed de times" count={teams.length} />
-          <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+          <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar pb-[env(safe-area-inset-bottom)]">
             <TeamList
               variant="feed"
               teams={teams}
@@ -421,24 +424,27 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
           onClick={() => setShowFavorites(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Favoritos"
             className="absolute inset-y-0 right-0 flex w-[min(92vw,380px)] flex-col border-l border-ink-800 bg-ink-900 shadow-2xl"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-800/70 px-3">
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-ink-800/70 px-3">
               <h2 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
                 Favoritos <span className="ml-1 text-slate-600">{favorites.length}</span>
               </h2>
               <button
                 type="button"
                 onClick={() => setShowFavorites(false)}
-                className="grid h-7 w-7 cursor-pointer place-items-center rounded-md text-slate-500 transition-colors hover:bg-ink-800 hover:text-slate-200"
+                className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg text-slate-500 transition-colors hover:bg-ink-800 hover:text-slate-200"
                 title="Fechar"
                 aria-label="Fechar favoritos"
               >
                 ✕
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+            <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar pb-[env(safe-area-inset-bottom)]">
               <TeamList
                 variant="favorites"
                 teams={favorites}
@@ -458,7 +464,7 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
 
       {/* Avisos flutuantes — não empurram o conteúdo */}
       {(error || notice) && (
-        <div className="pointer-events-none fixed bottom-3 right-3 z-[70] flex w-[min(92vw,360px)] flex-col gap-2">
+        <div className="pointer-events-none fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-3 right-3 z-[70] flex flex-col gap-2 sm:bottom-3 sm:left-auto sm:right-3 sm:w-[min(92vw,360px)]">
           {error && (
             <Notice tone="error" onClose={() => setError(null)}>
               {error}

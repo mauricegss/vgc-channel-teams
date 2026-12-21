@@ -51,7 +51,7 @@ const GroupTeamRow = ({ team, isFavorite, onSelect, onToggleFavorite }: GroupTea
           onSelect(team);
         }
       }}
-      className="group/team flex cursor-pointer items-center gap-2 bg-ink-950/70 px-3 py-1.5 transition-colors hover:bg-ink-900 focus-visible:bg-ink-900 focus-visible:outline-none"
+      className="group/team flex cursor-pointer items-center gap-2 bg-ink-950/70 px-3 py-2 transition-colors hover:bg-ink-900 focus-visible:bg-ink-900 focus-visible:outline-none sm:py-1.5"
     >
       <div className="flex shrink-0 items-center gap-0.5">
         {team.team.length > 0 ? (
@@ -126,8 +126,8 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
             <span className="truncate text-slate-400">{head.channelName}</span>
             <span className="shrink-0 text-slate-700">·</span>
             <span className="shrink-0">{formatDate(head.publishedAt)}</span>
-            <span className="shrink-0 text-slate-700">·</span>
-            <span className="shrink-0 text-indigo-300/80">
+            <span className="hidden shrink-0 text-slate-700 sm:inline">·</span>
+            <span className="hidden shrink-0 text-indigo-300/80 sm:inline">
               {teams.length} times neste vídeo
             </span>
           </div>
@@ -138,7 +138,7 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
           target="_blank"
           rel="noreferrer"
           onClick={e => e.stopPropagation()}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[9px] text-slate-500 transition-colors hover:bg-ink-800 hover:text-sky-300"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[10px] text-slate-500 transition-colors hover:bg-ink-800 hover:text-sky-300 sm:h-6 sm:w-6 sm:text-[9px]"
           title="Abrir o vídeo no YouTube"
         >
           ▶

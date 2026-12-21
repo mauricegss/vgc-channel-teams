@@ -30,10 +30,10 @@ const SectionHead = ({ title, hint, right }: SectionHeadProps) => (
 /**
  * Detalhes do time.
  *
- * O painel ocupa a altura da tela e o conteúdo se ajusta ao espaço livre:
- * prints usam `object-contain` no espaço restante (1 ou 2 lado a lado) e a
- * composição do PokéPaste fica em grade de 2 linhas no desktop — sem rolagem
- * na visualização normal.
+ * O painel ocupa a altura da tela no mobile (rolagem única e cards do time em
+ * 2 colunas) e se ajusta ao espaço livre no desktop: prints usam
+ * `object-contain` no espaço restante (1 ou 2 lado a lado) e a composição do
+ * PokéPaste fica em grade de 2 linhas — sem rolagem na visualização normal.
  */
 const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDetailModalProps) => {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -71,20 +71,20 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 backdrop-blur-md sm:p-6"
+      className="fixed inset-0 z-50 flex bg-black/80 backdrop-blur-md sm:items-center sm:justify-center sm:p-6"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Detalhes do time: ${team.videoTitle}`}
-        className={`glass relative flex w-full max-w-6xl flex-col overflow-hidden rounded-none border-ink-700/70 bg-ink-900/95 shadow-2xl sm:rounded-2xl ${
-          hasImages ? 'h-[min(88dvh,820px)]' : 'max-h-[min(88dvh,820px)]'
+        className={`glass relative flex h-dvh max-h-dvh w-full max-w-6xl flex-col overflow-hidden rounded-none border-ink-700/70 bg-ink-900/95 shadow-2xl sm:max-h-[min(88dvh,820px)] sm:rounded-2xl ${
+          hasImages ? 'sm:h-[min(88dvh,820px)]' : 'sm:h-auto'
         }`}
         onClick={e => e.stopPropagation()}
       >
         {/* Cabeçalho */}
-        <div className="flex shrink-0 items-start gap-3 border-b border-ink-700/60 bg-ink-900/95 px-4 py-3 backdrop-blur-xl sm:px-5">
+        <div className="flex shrink-0 items-start gap-3 border-b border-ink-700/60 bg-ink-900/95 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] backdrop-blur-xl sm:px-5 sm:py-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
               <span className="text-slate-300">{team.channelName}</span>
@@ -109,13 +109,14 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-3 sm:gap-4 sm:p-4">
+        {/* No mobile a tela inteira rola de uma vez; no desktop o espaço é dividido entre as seções */}
+        <div className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:gap-4 sm:overflow-hidden sm:p-4">
           {/* Metadados / ações */}
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {team.rentalCode && (
               <button
                 onClick={() => void copyCode()}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-indigo-800/50 bg-indigo-950/40 px-2.5 py-1.5 font-mono text-xs text-indigo-200 transition-colors hover:border-indigo-700/70 hover:bg-indigo-900/50"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-indigo-800/50 bg-indigo-950/40 px-3 py-2 font-mono text-xs text-indigo-200 transition-colors hover:border-indigo-700/70 hover:bg-indigo-900/50 sm:px-2.5 sm:py-1.5"
                 title="Clique para copiar o código de réplica"
               >
                 <span className="font-sans text-[8px] font-bold uppercase tracking-[0.14em] text-slate-500">
@@ -130,14 +131,14 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 href={team.pokepasteUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-800/50 bg-sky-950/40 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition-colors hover:border-sky-700/70 hover:bg-sky-900/50"
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-800/50 bg-sky-950/40 px-3 py-2 text-xs font-medium text-sky-300 transition-colors hover:border-sky-700/70 hover:bg-sky-900/50 sm:px-2.5 sm:py-1.5"
               >
                 PokéPaste ↗
               </a>
             )}
 
             {team.pokepasteAuthor && (
-              <span className="rounded-lg border border-ink-700/70 bg-ink-800/70 px-2.5 py-1.5 text-xs text-slate-400">
+              <span className="rounded-lg border border-ink-700/70 bg-ink-800/70 px-3 py-2 text-xs text-slate-400 sm:px-2.5 sm:py-1.5">
                 por {team.pokepasteAuthor}
               </span>
             )}
@@ -147,7 +148,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 href={team.creatorUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-violet-900/60 bg-violet-950/40 px-2.5 py-1.5 text-xs font-medium text-violet-300 transition-colors hover:border-violet-800/70 hover:bg-violet-900/40"
+                className="inline-flex items-center gap-1 rounded-lg border border-violet-900/60 bg-violet-950/40 px-3 py-2 text-xs font-medium text-violet-300 transition-colors hover:border-violet-800/70 hover:bg-violet-900/40 sm:px-2.5 sm:py-1.5"
               >
                 Criador do time ↗
               </a>
@@ -156,7 +157,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             <button
               onClick={() => onToggleFavorite(team)}
               aria-pressed={isFavorite}
-              className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors sm:px-2.5 sm:py-1.5 ${
                 isFavorite
                   ? 'border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
                   : 'border-ink-600/70 bg-ink-800/70 text-slate-300 hover:border-amber-300/40 hover:text-amber-300'
@@ -166,9 +167,9 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             </button>
           </div>
 
-          {/* Composição (PokéPaste) — 2 linhas de 3 cards no desktop */}
+          {/* Composição (PokéPaste) — 2 colunas no mobile, 3 no desktop */}
           {hasTeam && (
-            <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <section className="flex shrink-0 flex-col sm:min-h-0 sm:flex-1 sm:overflow-hidden">
               <SectionHead
                 title="Composição do time"
                 hint="EVs, natureza e moves extraídos do PokéPaste"
@@ -184,7 +185,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                   </span>
                 }
               />
-              <div className="custom-scrollbar grid min-h-0 flex-1 grid-cols-1 content-start gap-2 overflow-y-auto sm:grid-cols-2 md:grid-cols-3">
+              <div className="custom-scrollbar grid grid-cols-2 content-start gap-2 sm:min-h-0 sm:flex-1 sm:overflow-y-auto md:grid-cols-3">
                 {team.team.map((poke, i) => (
                   <PokemonCard key={`${poke.name}-${i}`} poke={poke} />
                 ))}
@@ -192,9 +193,9 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             </section>
           )}
 
-          {/* Prints do vídeo — ajustam ao espaço livre, lado a lado e ampliáveis */}
+          {/* Prints do vídeo — no desktop ajustam ao espaço livre; no mobile empilham na rolagem */}
           {hasImages && (
-            <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <section className="flex shrink-0 flex-col sm:min-h-0 sm:flex-1 sm:overflow-hidden">
               <SectionHead
                 title="Prints do time"
                 hint="Telas do jogo extraídas do vídeo — clique para ampliar"
@@ -205,14 +206,14 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 }
               />
               <div
-                className={`grid min-h-0 flex-1 gap-2.5 ${
-                  images.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                className={`grid grid-cols-1 gap-2.5 sm:min-h-0 sm:flex-1 ${
+                  images.length > 1 ? 'sm:grid-cols-2' : ''
                 }`}
               >
                 {images.map(url => (
                   <figure
                     key={url}
-                    className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-ink-700/80 bg-ink-950"
+                    className="flex flex-col overflow-hidden rounded-xl border border-ink-700/80 bg-ink-950 sm:min-h-0"
                   >
                     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-700/60 bg-ink-900/60 px-3 py-1.5">
                       <figcaption className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
@@ -229,14 +230,14 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                     </div>
                     <button
                       onClick={() => setZoom(url)}
-                      className="flex min-h-0 flex-1 cursor-zoom-in items-center justify-center bg-black"
+                      className="flex cursor-zoom-in items-center justify-center bg-black sm:min-h-0 sm:flex-1"
                       title="Ampliar print"
                     >
                       <img
                         src={frameUrl(url)}
                         alt={`Print ${frameLabel(url)}`}
                         loading="lazy"
-                        className="h-full w-full object-contain"
+                        className="block h-auto w-full object-contain sm:h-full"
                       />
                     </button>
                   </figure>
@@ -247,7 +248,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
 
           {/* Nenhum dado visual */}
           {!hasTeam && !hasImages && (
-            <div className="rounded-xl border border-dashed border-ink-700/80 bg-ink-950/40 px-5 py-8 text-center text-xs leading-relaxed text-slate-500">
+            <div className="shrink-0 rounded-xl border border-dashed border-ink-700/80 bg-ink-950/40 px-5 py-8 text-center text-xs leading-relaxed text-slate-500">
               Este time não tem composição nem prints disponíveis.
               {team.rentalCode ? (
                 <>
@@ -277,7 +278,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
           />
           <button
             onClick={() => setZoom(null)}
-            className="icon-btn absolute right-4 top-4"
+            className="icon-btn absolute right-4 top-[calc(1rem+env(safe-area-inset-top))] sm:top-4"
             title="Fechar (Esc)"
             aria-label="Fechar print"
           >

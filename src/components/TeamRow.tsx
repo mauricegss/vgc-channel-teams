@@ -115,7 +115,7 @@ const TeamRow = ({ team, variant, isFavorite, onSelect, onToggleFavorite }: Team
             target="_blank"
             rel="noreferrer"
             onClick={e => e.stopPropagation()}
-            className="grid h-6 w-6 place-items-center rounded-md text-[10px] text-sky-400 transition-colors hover:bg-ink-800 hover:text-sky-300"
+            className="grid h-8 w-8 place-items-center rounded-md text-[11px] text-sky-400 transition-colors hover:bg-ink-800 hover:text-sky-300 sm:h-6 sm:w-6 sm:text-[10px]"
             title="Abrir PokéPaste"
           >
             ↗

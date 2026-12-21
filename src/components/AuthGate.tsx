@@ -155,7 +155,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             'radial-gradient(700px 420px at 15% 0%, rgba(99,102,241,0.18), transparent 60%), radial-gradient(640px 380px at 90% 100%, rgba(34,211,238,0.1), transparent 60%)',
         }}
       >
-        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/90 p-6 shadow-2xl backdrop-blur">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-2xl backdrop-blur sm:p-6">
           <div className="mb-5 flex items-center gap-3">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-linear-to-br from-indigo-500 to-cyan-400 text-xs font-black text-slate-950">
               VGC
@@ -174,7 +174,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
                 key={item}
                 type="button"
                 onClick={() => switchMode(item)}
-                className={`h-8 cursor-pointer rounded-lg text-xs font-bold transition-colors ${
+                className={`h-9 cursor-pointer rounded-lg text-xs font-bold transition-colors sm:h-8 ${
                   mode === item
                     ? 'bg-indigo-500 text-white shadow'
                     : 'text-slate-400 hover:text-slate-200'
@@ -197,7 +197,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
                 placeholder="seu-usuario"
-                className="h-10 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-sm text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500"
+                className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
               />
             </label>
 
@@ -210,7 +210,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="mínimo de 8 caracteres"
-                className="h-10 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-sm text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500"
+                className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
               />
             </label>
 
@@ -224,7 +224,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                   placeholder="repita a senha"
-                  className="h-10 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-sm text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500"
+                  className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
                 />
               </label>
             )}
@@ -306,15 +306,16 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex h-8 max-w-40 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-2 text-[10px] font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
+        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-0 text-[10px] font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:text-white sm:w-auto sm:justify-start sm:px-2"
         title={`Conta de @${user.username}`}
+        aria-label={`Conta de @${user.username}`}
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <span className="grid h-4 w-4 place-items-center rounded-full bg-indigo-500/25 text-[8px] font-black text-indigo-200">
+        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-indigo-500/25 text-[9px] font-black text-indigo-200">
           {user.username.slice(0, 1).toUpperCase()}
         </span>
-        <span className="truncate">@{user.username}</span>
+        <span className="hidden truncate sm:inline">@{user.username}</span>
       </button>
 
       {open && (
@@ -333,7 +334,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
               setOpen(false);
               setShowPassword(true);
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-[11px] text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-slate-300 transition-colors hover:bg-slate-800 hover:text-white sm:py-2"
           >
             Alterar senha
           </button>
@@ -344,7 +345,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
               setOpen(false);
               void onLogout();
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-[11px] text-red-300 transition-colors hover:bg-red-950/40 hover:text-red-200"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-red-300 transition-colors hover:bg-red-950/40 hover:text-red-200 sm:py-2"
           >
             Sair da conta
           </button>
@@ -432,7 +433,7 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
             placeholder="Senha atual"
             value={currentPassword}
             onChange={(event) => setCurrentPassword(event.target.value)}
-            className="h-10 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500"
+            className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
           />
           <input
             type="password"
@@ -440,7 +441,7 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
             placeholder="Nova senha (mínimo 8)"
             value={newPassword}
             onChange={(event) => setNewPassword(event.target.value)}
-            className="h-10 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500"
+            className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
           />
           <input
             type="password"
@@ -448,7 +449,7 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
             placeholder="Confirmar nova senha"
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
-            className="h-10 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500"
+            className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
           />
           {error && (
             <p
