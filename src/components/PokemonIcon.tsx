@@ -1,11 +1,6 @@
 import { getPokeIcon } from '../utils';
 
-interface PokemonIconProps {
-  name: string;
-  size?: number;
-}
-
-const PokemonIcon = ({ name, size = 24 }: PokemonIconProps) => (
+const PokemonIcon = ({ name, size = 24 }: { name: string; size?: number }) => (
   <img
     src={getPokeIcon(name)}
     alt={name}
@@ -13,7 +8,7 @@ const PokemonIcon = ({ name, size = 24 }: PokemonIconProps) => (
     width={size}
     height={size}
     loading="lazy"
-    className="object-contain filter drop-shadow-md shrink-0"
+    className="shrink-0 object-contain"
     style={{ width: size, height: size }}
     onError={e => {
       e.currentTarget.src = 'https://r2.limitlesstcg.net/pokemon/gen9/unown.png';

@@ -1,21 +1,35 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+  --font-sans: 'Barlow', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
-  --font-display: 'Space Grotesk', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Barlow Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --color-ink-950: #05070e;
-  --color-ink-900: #090d18;
-  --color-ink-850: #0c1220;
-  --color-ink-800: #101828;
-  --color-ink-700: #182238;
-  --color-ink-600: #24304a;
+  --color-ink-950: #101311;
+  --color-ink-900: #151915;
+  --color-ink-850: #1b201b;
+  --color-ink-800: #222822;
+  --color-ink-700: #313931;
+  --color-ink-600: #4a554a;
 
-  --color-accent: #7c6cff;
-  --color-accent-soft: #a893ff;
-  --color-accent-2: #22d3ee;
+  --color-paper: #f2ebdc;
+  --color-paper-dim: #c9c0ae;
+  --color-muted: #a39b8a;
+  --color-faint: #89867a;
+
+  --color-accent: #e0ad55;
+  --color-accent-soft: #f0c675;
+  --color-on-accent: #19150d;
+
+  --color-link: #8ac7b1;
+  --color-link-soft: #b2decf;
+  --color-ok: #7cc7a8;
+  --color-warn: #e5b164;
+  --color-danger: #f19683;
+  --color-raise: #e9b35c;
+  --color-lower: #86b7d6;
 }
 
 * {
@@ -31,13 +45,7 @@ body {
   min-height: 100vh;
   margin: 0;
   background-color: var(--color-ink-950);
-  background-image:
-    radial-gradient(900px 560px at 8% -10%, rgba(124, 108, 255, 0.16), transparent 62%),
-    radial-gradient(820px 480px at 92% -6%, rgba(34, 211, 238, 0.09), transparent 58%),
-    radial-gradient(700px 500px at 50% 110%, rgba(124, 108, 255, 0.05), transparent 65%);
-  background-attachment: fixed;
-  background-repeat: no-repeat;
-  color: #e6e9f2;
+  color: var(--color-paper);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -48,12 +56,12 @@ body {
 }
 
 ::selection {
-  background: rgba(124, 108, 255, 0.35);
-  color: #fff;
+  background: color-mix(in oklab, var(--color-accent) 35%, transparent);
+  color: var(--color-paper);
 }
 
 :focus-visible {
-  outline: 2px solid rgba(124, 108, 255, 0.7);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -66,13 +74,13 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e2a44;
+  background: #2b332c;
   border: 3px solid transparent;
   background-clip: content-box;
-  border-radius: 999px;
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #33415e;
+  background: #465248;
   background-clip: content-box;
 }
 
@@ -81,39 +89,11 @@ body {
   height: 6px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #24304a;
-  border-radius: 999px;
-}
-
-.glass {
-  background: rgba(12, 18, 32, 0.78);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.text-gradient {
-  background: linear-gradient(120deg, #a893ff 0%, #7c6cff 42%, #22d3ee 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  background: #3a443b;
+  border-radius: 3px;
 }
 
 @layer components {
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    border-radius: 999px;
-    border: 1px solid color-mix(in oklab, var(--color-ink-600) 75%, transparent);
-    background: color-mix(in oklab, var(--color-ink-800) 80%, transparent);
-    padding: 0.125rem 0.5rem;
-    font-size: 10px;
-    font-weight: 500;
-    line-height: 1.4;
-    color: #cbd5e1;
-  }
-
   .icon-btn {
     display: inline-flex;
     height: 2.25rem;
@@ -121,10 +101,10 @@ body {
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    border-radius: 0.75rem;
-    border: 1px solid color-mix(in oklab, var(--color-ink-700) 80%, transparent);
-    background: color-mix(in oklab, var(--color-ink-800) 60%, transparent);
-    color: #94a3b8;
+    border-radius: 0.375rem;
+    border: 1px solid color-mix(in oklab, var(--color-ink-600) 80%, transparent);
+    background: var(--color-ink-850);
+    color: var(--color-muted);
     cursor: pointer;
     transition:
       color 150ms ease,
@@ -132,8 +112,8 @@ body {
       background 150ms ease;
   }
   .icon-btn:hover {
-    color: #f1f5f9;
-    border-color: var(--color-ink-600);
-    background: color-mix(in oklab, var(--color-ink-700) 70%, transparent);
+    color: var(--color-paper);
+    border-color: var(--color-accent);
+    background: var(--color-ink-800);
   }
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ReceivedTeam } from '../types';
+import { CheckIcon, ExternalIcon } from './icons';
 
 interface TeamBadgesProps {
   team: ReceivedTeam;
@@ -33,10 +34,17 @@ const TeamBadges = ({ team }: TeamBadgesProps) => {
             e.stopPropagation();
             void copyCode();
           }}
-          className="cursor-pointer truncate font-mono text-indigo-300/90 transition-colors hover:text-indigo-200"
-          title={copied ? 'Copiado!' : 'Clique para copiar o código de réplica'}
+          className="inline-flex cursor-pointer items-center gap-1 truncate font-mono text-accent-soft transition-colors hover:text-accent"
+          title={copied ? 'Copiado' : 'Clique para copiar o código de réplica'}
         >
-          {copied ? 'copiado ✓' : `#${team.rentalCode}`}
+          {copied ? (
+            <>
+              <CheckIcon className="h-3 w-3 shrink-0" />
+              copiado
+            </>
+          ) : (
+            `#${team.rentalCode}`
+          )}
         </button>
       )}
       {team.pokepasteUrl && (
@@ -45,10 +53,11 @@ const TeamBadges = ({ team }: TeamBadgesProps) => {
           target="_blank"
           rel="noreferrer"
           onClick={e => e.stopPropagation()}
-          className="shrink-0 text-sky-400 transition-colors hover:text-sky-300 hover:underline"
+          className="inline-flex shrink-0 items-center gap-0.5 text-link transition-colors hover:text-link-soft hover:underline"
           title="Abrir o time completo no PokéPaste"
         >
-          PokéPaste ↗
+          PokéPaste
+          <ExternalIcon className="h-3 w-3" />
         </a>
       )}
     </span>

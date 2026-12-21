@@ -4,6 +4,7 @@ import PokemonIcon from './PokemonIcon';
 import TeamBadges from './TeamBadges';
 import TeamPrintThumbs from './TeamPrintThumbs';
 import FavoriteButton from './FavoriteButton';
+import { ChevronDownIcon, PlayIcon } from './icons';
 import { formatDate } from '../utils';
 
 interface VideoGroupCardProps {
@@ -21,18 +22,9 @@ interface GroupTeamRowProps {
 }
 
 const ChevronIcon = ({ open }: { open: boolean }) => (
-  <svg
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-    className={`h-3.5 w-3.5 shrink-0 text-slate-600 transition-transform ${open ? 'rotate-180' : ''}`}
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M6 9l6 6 6-6" />
-  </svg>
+  <ChevronDownIcon
+    className={`h-3.5 w-3.5 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`}
+  />
 );
 
 /** Linha de um time dentro do vídeo. */
@@ -61,7 +53,7 @@ const GroupTeamRow = ({ team, isFavorite, onSelect, onToggleFavorite }: GroupTea
         ) : images.length > 0 ? (
           <TeamPrintThumbs images={images} variant="mini" />
         ) : (
-          <span className="text-[9px] text-slate-600">sem composição</span>
+          <span className="text-[9px] text-faint">sem composição</span>
         )}
       </div>
 
@@ -98,9 +90,9 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
             setOpen(value => !value);
           }
         }}
-        className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-white/[0.03] focus-visible:bg-white/[0.03] focus-visible:outline-none"
+        className="group flex cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-ink-850 focus-visible:bg-ink-850 focus-visible:outline-none"
       >
-        <div className="relative w-[92px] shrink-0 overflow-hidden rounded-md border border-ink-800/80 bg-ink-950">
+        <div className="relative w-[92px] shrink-0 overflow-hidden rounded-md border border-ink-800 bg-ink-950">
           <img
             src={head.thumbnailUrl}
             alt=""
@@ -110,24 +102,22 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
               e.currentTarget.src = `https://i.ytimg.com/vi/${head.videoId}/hqdefault.jpg`;
             }}
           />
-          <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 text-[7px] font-bold leading-4 text-slate-300">
-            {teams.length}×
+          <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-ink-950/90 px-1 text-[9px] font-semibold leading-4 text-paper-dim">
+            {teams.length} times
           </span>
         </div>
 
         <div className="min-w-0 flex-1">
           <div
-            className="truncate text-[12px] font-semibold leading-tight text-slate-200 transition-colors group-hover:text-white"
+            className="truncate text-[12px] font-semibold leading-tight text-paper transition-colors group-hover:text-accent-soft"
             title={head.videoTitle}
           >
             {head.videoTitle}
           </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-tight text-slate-500">
-            <span className="truncate text-slate-400">{head.channelName}</span>
-            <span className="shrink-0 text-slate-700">·</span>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-tight text-muted">
+            <span className="truncate text-paper-dim">{head.channelName}</span>
             <span className="shrink-0">{formatDate(head.publishedAt)}</span>
-            <span className="hidden shrink-0 text-slate-700 sm:inline">·</span>
-            <span className="hidden shrink-0 text-indigo-300/80 sm:inline">
+            <span className="hidden shrink-0 text-accent-soft sm:inline">
               {teams.length} times neste vídeo
             </span>
           </div>
@@ -138,17 +128,18 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
           target="_blank"
           rel="noreferrer"
           onClick={e => e.stopPropagation()}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[10px] text-slate-500 transition-colors hover:bg-ink-800 hover:text-sky-300 sm:h-6 sm:w-6 sm:text-[9px]"
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-md text-paper-dim transition-colors hover:bg-ink-800 hover:text-link sm:h-6 sm:w-6"
           title="Abrir o vídeo no YouTube"
+          aria-label="Abrir o vídeo no YouTube"
         >
-          ▶
+          <PlayIcon className="h-3.5 w-3.5" />
         </a>
 
         <ChevronIcon open={open} />
       </div>
 
       {open && (
-        <div className="grid grid-cols-1 gap-px border-y border-ink-800/50 bg-ink-800/40 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-px border-y border-ink-800/70 bg-ink-800/40 sm:grid-cols-2 xl:grid-cols-3">
           {teams.map(team => (
             <GroupTeamRow
               key={team.id}

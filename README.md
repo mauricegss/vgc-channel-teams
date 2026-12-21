@@ -1,9 +1,9 @@
-# 🎮 VGC Channel Teams
+# VGC Channel Teams
 
 Ferramenta que **extrai times de Pokémon VGC das descrições de vídeos do YouTube** e exibe em
 uma topbar com duas visões: o **feed de times novos** e os **favoritos**.
 
-## 🔧 Como funciona a pipeline
+## Como funciona a pipeline
 
 ```
 Canais configurados (ex.: https://www.youtube.com/@CybertronVGC)
@@ -25,14 +25,14 @@ Extração da descrição (sem assumir formato fixo — cada canal escreve do se
 Baixa e parseia os PokéPastes novos → salva (Upstash Redis em produção / arquivo local em dev)
         │
         ▼
-Painel "Feed de times novos" — ★ favorita para a visão "Favoritos" na topbar
+Painel "Feed de times" — favorite um time para vê-lo na visão "Favoritos" na topbar
 ```
 
 **Informações exibidas em cada linha:** time completo (ícones + modal com EVs/golpes/natureza),
 nome do canal, data do vídeo, código de réplica e link do vídeo. Feed e favoritos são listas
 compactas com rolagem própria — a página em si não rola.
 
-## 📁 Estrutura
+## Estrutura
 
 ```
 lib/
@@ -65,7 +65,7 @@ scripts/
   test-videoframes.ts ← testa a extração dos prints (1 ou vários times) de um vídeo real
 ```
 
-## 🗓 Janela de datas do feed (`lib/config.ts`)
+## Janela de datas do feed (`lib/config.ts`)
 
 ```ts
 export const FEED_CONFIG = {
@@ -106,7 +106,7 @@ export const DEEP_FETCH_CONFIG = {
 > A primeira sincronização de um canal com muitos vídeos demora alguns segundos a mais
 > (depois é incremental).
 
-## 🖼️ Vídeo sem PokéPaste? Prints das 2 abas, direto do vídeo
+## Vídeo sem PokéPaste? Prints das 2 abas, direto do vídeo
 
 Nem todo vídeo tem PokéPaste na descrição. Nesses casos, o app **acha as telas do time no
 próprio vídeo** e guarda os 2 prints — 100% grátis, sem API paga e sem cota.
@@ -165,7 +165,7 @@ O modal mostra a composição em **largura total** (grade dos 6 cards com item, 
 natureza colorida nos EVs e movimentos 2×2) quando há PokéPaste; sem paste, os prints das
 abas ocupam a largura toda, lado a lado. Nunca sobra uma coluna vazia ao lado.
 
-## 🧪 Testando localmente (sem Upstash, sem Vercel)
+## Testando localmente (sem Upstash, sem Vercel)
 
 O projeto tem um **modo local automático**: se as env vars do Upstash não existirem, os dados
 são gravados em **`.local-store.json`** na raiz (apague o arquivo para zerar).
@@ -190,7 +190,7 @@ Teste da pipeline **sem subir nem servidor** (só extração, mostra os times do
 npm run dry-run -- https://www.youtube.com/@CybertronVGC
 ```
 
-> ⚠️ Os dados locais **não migram** para o Upstash depois do deploy — o banco da produção
+> Os dados locais **não migram** para o Upstash depois do deploy — o banco da produção
 > começa vazio (é só sincronizar de novo lá).
 
 ### Subindo para produção (Upstash + Vercel)
@@ -208,9 +208,9 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
 4. **Cron**: já configurado no `vercel.json` (`GET /api/sync` a cada hora). O Vercel injeta
    `Authorization: Bearer $CRON_SECRET` automaticamente quando a variável existe.
 5. Com o site aberto, o frontend também atualiza a cada **5 minutos** e há o botão
-   **“Sincronizar agora”**.
+   **“Sincronizar”**.
 
-## ⚠️ Limitações conhecidas
+## Limitações conhecidas
 
 - **Código de réplica sem PokéPaste** não vira composição automática (não existe API
   pública para resolver código → time). A linha fica com o código + os prints das 2 abas
@@ -231,7 +231,7 @@ npm run dry-run -- https://www.youtube.com/@CybertronVGC
 - **Apelidos com formato "Espécie Apelido"** (sem parênteses, ex.: `Froslass MALKHUT @ Item`)
   não são detectados — o Showdown exporta como `Apelido (Espécie)`, que é o formato suportado.
 
-## 🔐 Login e dados por pessoa
+## Login e dados por pessoa
 
 Canais, times e favoritos agora pertencem a uma conta (usuário + senha):
 

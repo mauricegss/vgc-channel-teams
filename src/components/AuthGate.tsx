@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FormEvent, ReactNode } from 'react';
+import { ArrowLeftIcon, BrandMark, CloseIcon, UserIcon } from './icons';
 
 export interface AuthUser {
   username: string;
@@ -135,12 +136,10 @@ export function AuthGate({ appName, children }: AuthGateProps) {
 
   if (checking) {
     return (
-      <div className="flex min-h-dvh w-full items-center justify-center bg-slate-950 text-slate-400">
+      <div className="flex min-h-dvh w-full items-center justify-center bg-ink-950 text-muted">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-9 w-9 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
-          <p className="text-[11px] font-bold uppercase tracking-widest text-indigo-300">
-            Verificando sessão...
-          </p>
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-ink-700 border-t-accent" />
+          <p className="text-xs font-medium">Verificando sessão…</p>
         </div>
       </div>
     );
@@ -148,36 +147,34 @@ export function AuthGate({ appName, children }: AuthGateProps) {
 
   if (!user) {
     return (
-      <div
-        className="flex min-h-dvh w-full items-center justify-center bg-slate-950 p-4 text-slate-100"
-        style={{
-          backgroundImage:
-            'radial-gradient(700px 420px at 15% 0%, rgba(99,102,241,0.18), transparent 60%), radial-gradient(640px 380px at 90% 100%, rgba(34,211,238,0.1), transparent 60%)',
-        }}
-      >
-        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-2xl backdrop-blur sm:p-6">
-          <div className="mb-5 flex items-center gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-linear-to-br from-indigo-500 to-cyan-400 text-xs font-black text-slate-950">
-              VGC
+      <div className="flex min-h-dvh w-full items-center justify-center bg-ink-950 p-4 text-paper">
+        <div className="w-full max-w-sm rounded-xl border border-ink-700 bg-ink-900 p-4 sm:p-6">
+          <div className="mb-4 flex items-center gap-3 sm:mb-5">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-accent text-on-accent">
+              <BrandMark className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <h1 className="truncate text-base font-bold tracking-tight text-white">{appName}</h1>
-              <p className="text-[11px] text-slate-400">
-                {mode === 'login' ? 'Entre para acessar seus dados.' : 'Crie sua conta em segundos.'}
+              <h1 className="truncate font-display text-xl font-semibold leading-none text-paper">
+                {appName}
+              </h1>
+              <p className="mt-1 text-xs text-muted">
+                {mode === 'login'
+                  ? 'Entre para acessar seus canais e favoritos.'
+                  : 'Crie uma conta para salvar seus canais e favoritos.'}
               </p>
             </div>
           </div>
 
-          <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/60 p-1">
-            {(['login', 'register'] as const).map((item) => (
+          <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-ink-700 bg-ink-950 p-1 sm:mb-5">
+            {(['login', 'register'] as const).map(item => (
               <button
                 key={item}
                 type="button"
                 onClick={() => switchMode(item)}
-                className={`h-9 cursor-pointer rounded-lg text-xs font-bold transition-colors sm:h-8 ${
+                className={`h-9 cursor-pointer rounded-md text-xs font-semibold transition-colors sm:h-8 ${
                   mode === item
-                    ? 'bg-indigo-500 text-white shadow'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-ink-800 text-paper'
+                    : 'text-muted hover:text-paper'
                 }`}
               >
                 {item === 'login' ? 'Entrar' : 'Criar conta'}
@@ -185,9 +182,9 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             ))}
           </div>
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3" noValidate>
+          <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:gap-3" noValidate>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-semibold text-slate-300">Usuário</span>
+              <span className="text-[11px] font-medium text-paper-dim">Usuário</span>
               <input
                 type="text"
                 name="username"
@@ -195,36 +192,36 @@ export function AuthGate({ appName, children }: AuthGateProps) {
                 autoCapitalize="none"
                 spellCheck={false}
                 value={username}
-                onChange={(event) => setUsername(event.target.value)}
+                onChange={event => setUsername(event.target.value)}
                 placeholder="seu-usuario"
-                className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
+                className="h-11 rounded-md border border-ink-700 bg-ink-950 px-3 text-base text-paper outline-none transition-colors placeholder:text-faint focus:border-accent sm:h-10 sm:text-sm"
               />
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-semibold text-slate-300">Senha</span>
+              <span className="text-[11px] font-medium text-paper-dim">Senha</span>
               <input
                 type="password"
                 name="password"
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={event => setPassword(event.target.value)}
                 placeholder="mínimo de 8 caracteres"
-                className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
+                className="h-11 rounded-md border border-ink-700 bg-ink-950 px-3 text-base text-paper outline-none transition-colors placeholder:text-faint focus:border-accent sm:h-10 sm:text-sm"
               />
             </label>
 
             {mode === 'register' && (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-300">Confirmar senha</span>
+                <span className="text-[11px] font-medium text-paper-dim">Confirmar senha</span>
                 <input
                   type="password"
                   name="confirmPassword"
                   autoComplete="new-password"
                   value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  onChange={event => setConfirmPassword(event.target.value)}
                   placeholder="repita a senha"
-                  className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none transition-colors placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
+                  className="h-11 rounded-md border border-ink-700 bg-ink-950 px-3 text-base text-paper outline-none transition-colors placeholder:text-faint focus:border-accent sm:h-10 sm:text-sm"
                 />
               </label>
             )}
@@ -232,7 +229,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             {error && (
               <p
                 role="alert"
-                className="rounded-lg border border-red-900/60 bg-red-950/50 px-3 py-2 text-[11px] leading-relaxed text-red-200"
+                className="rounded-md border border-danger/40 bg-ink-850 px-3 py-2 text-[11px] leading-relaxed text-danger"
               >
                 {error}
               </p>
@@ -241,29 +238,30 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             <button
               type="submit"
               disabled={busy}
-              className="mt-1 inline-flex h-10 cursor-pointer items-center justify-center rounded-lg bg-linear-to-r from-indigo-500 to-cyan-500 text-sm font-bold text-white transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-1 inline-flex h-11 cursor-pointer items-center justify-center rounded-md bg-accent text-sm font-semibold text-on-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50 sm:h-10"
             >
-              {busy ? 'Aguarde...' : mode === 'login' ? 'Entrar' : 'Criar conta e entrar'}
+              {busy ? 'Aguarde…' : mode === 'login' ? 'Entrar' : 'Criar conta e entrar'}
             </button>
           </form>
 
-          <p className="mt-4 text-center text-[11px] text-slate-500">
+          <p className="mt-3 text-center text-[11px] text-muted sm:mt-4">
             {mode === 'login' ? 'Ainda não tem conta?' : 'Já tem uma conta?'}{' '}
             <button
               type="button"
               onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
-              className="cursor-pointer font-semibold text-indigo-300 hover:text-indigo-200"
+              className="cursor-pointer font-semibold text-link transition-colors hover:text-link-soft"
             >
               {mode === 'login' ? 'Criar conta' : 'Entrar'}
             </button>
           </p>
 
-          <div className="mt-5 border-t border-slate-800 pt-4 text-center">
+          <div className="mt-3 border-t border-ink-800 pt-3 text-center sm:mt-5 sm:pt-4">
             <a
               href="/"
-              className="text-[11px] font-semibold text-slate-400 transition-colors hover:text-slate-200"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted transition-colors hover:text-paper"
             >
-              ← VGC Project Hub
+              <ArrowLeftIcon className="h-3 w-3" />
+              VGC Project Hub
             </a>
           </div>
         </div>
@@ -305,27 +303,25 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
     <div className="relative shrink-0" ref={rootRef}>
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-0 text-[10px] font-semibold text-slate-300 transition-colors hover:border-slate-600 hover:text-white sm:w-auto sm:justify-start sm:px-2"
+        onClick={() => setOpen(value => !value)}
+        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-ink-700 bg-ink-850 px-0 text-[11px] font-medium text-paper-dim transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-paper sm:h-8 sm:w-auto sm:justify-start sm:px-2"
         title={`Conta de @${user.username}`}
         aria-label={`Conta de @${user.username}`}
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-indigo-500/25 text-[9px] font-black text-indigo-200">
-          {user.username.slice(0, 1).toUpperCase()}
-        </span>
+        <UserIcon className="h-4 w-4 shrink-0" />
         <span className="hidden truncate sm:inline">@{user.username}</span>
       </button>
 
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-[80] mt-1.5 w-48 overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
+          className="absolute right-0 top-full z-[80] mt-1.5 w-48 overflow-hidden rounded-lg border border-ink-700 bg-ink-900"
         >
-          <div className="border-b border-slate-800 px-3 py-2">
-            <p className="truncate text-[11px] font-bold text-slate-200">@{user.username}</p>
-            <p className="text-[9px] text-slate-500">Dados vinculados à sua conta</p>
+          <div className="border-b border-ink-800 px-3 py-2">
+            <p className="truncate text-[11px] font-semibold text-paper">@{user.username}</p>
+            <p className="mt-0.5 text-[10px] text-muted">Canais e favoritos desta conta</p>
           </div>
           <button
             type="button"
@@ -334,7 +330,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
               setOpen(false);
               setShowPassword(true);
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-slate-300 transition-colors hover:bg-slate-800 hover:text-white sm:py-2"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-paper-dim transition-colors hover:bg-ink-800 hover:text-paper sm:py-2"
           >
             Alterar senha
           </button>
@@ -345,7 +341,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
               setOpen(false);
               void onLogout();
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-red-300 transition-colors hover:bg-red-950/40 hover:text-red-200 sm:py-2"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-danger transition-colors hover:bg-danger/10 sm:py-2"
           >
             Sair da conta
           </button>
@@ -409,21 +405,21 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onPointerDown={(event) => {
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4"
+      onPointerDown={event => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl">
+      <div className="w-full max-w-sm rounded-xl border border-ink-700 bg-ink-900 p-5 text-paper">
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-sm font-bold text-white">Alterar senha</h2>
+          <h2 className="text-base font-semibold text-paper">Alterar senha</h2>
           <button
             type="button"
             onClick={onClose}
-            className="cursor-pointer rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="grid h-9 w-9 cursor-pointer place-items-center rounded-md text-muted transition-colors hover:bg-ink-800 hover:text-paper"
             aria-label="Fechar"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3" noValidate>
@@ -432,29 +428,29 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
             autoComplete="current-password"
             placeholder="Senha atual"
             value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
+            onChange={event => setCurrentPassword(event.target.value)}
+            className="h-11 rounded-md border border-ink-700 bg-ink-950 px-3 text-base text-paper outline-none transition-colors placeholder:text-faint focus:border-accent sm:h-10 sm:text-sm"
           />
           <input
             type="password"
             autoComplete="new-password"
             placeholder="Nova senha (mínimo 8)"
             value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
+            onChange={event => setNewPassword(event.target.value)}
+            className="h-11 rounded-md border border-ink-700 bg-ink-950 px-3 text-base text-paper outline-none transition-colors placeholder:text-faint focus:border-accent sm:h-10 sm:text-sm"
           />
           <input
             type="password"
             autoComplete="new-password"
             placeholder="Confirmar nova senha"
             value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            className="h-11 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-base text-slate-100 outline-none placeholder:text-slate-600 focus:border-indigo-500 sm:h-10 sm:text-sm"
+            onChange={event => setConfirmPassword(event.target.value)}
+            className="h-11 rounded-md border border-ink-700 bg-ink-950 px-3 text-base text-paper outline-none transition-colors placeholder:text-faint focus:border-accent sm:h-10 sm:text-sm"
           />
           {error && (
             <p
               role="alert"
-              className="rounded-lg border border-red-900/60 bg-red-950/50 px-3 py-2 text-[11px] text-red-200"
+              className="rounded-md border border-danger/40 bg-ink-850 px-3 py-2 text-[11px] text-danger"
             >
               {error}
             </p>
@@ -463,16 +459,16 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
             <button
               type="button"
               onClick={onClose}
-              className="h-9 cursor-pointer rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              className="h-10 cursor-pointer rounded-md border border-ink-600 px-3 text-xs font-semibold text-paper-dim transition-colors hover:bg-ink-800 hover:text-paper"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={busy}
-              className="h-9 cursor-pointer rounded-lg bg-indigo-500 px-3 text-xs font-bold text-white hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-10 cursor-pointer rounded-md bg-accent px-3 text-xs font-semibold text-on-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busy ? 'Salvando...' : 'Salvar nova senha'}
+              {busy ? 'Salvando…' : 'Salvar nova senha'}
             </button>
           </div>
         </form>

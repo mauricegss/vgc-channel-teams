@@ -30,17 +30,17 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
         {visible.map(url => (
           <span
             key={url}
-            title={`Print ${frameShortLabel(url)} — clique para abrir o time`}
-            className="group/print relative block w-16 shrink-0 overflow-hidden rounded-md border border-ink-700/80 bg-ink-950 transition-colors hover:border-accent/50"
+            title={`Print ${frameShortLabel(url)}: clique para abrir o time`}
+            className="relative block w-16 shrink-0 overflow-hidden rounded-md border border-ink-700 bg-ink-950 transition-colors hover:border-accent/50"
           >
             <img
               src={frameUrl(url)}
               alt={`Print ${frameShortLabel(url)}`}
               loading="lazy"
-              className="aspect-video w-full object-cover transition-transform duration-300 group-hover/print:scale-105"
+              className="aspect-video w-full object-cover"
               onError={() => markFailed(url)}
             />
-            <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 text-[7px] font-bold uppercase tracking-wide text-slate-300 backdrop-blur-sm">
+            <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-ink-950/85 px-1 text-[8px] font-medium leading-4 text-paper-dim">
               {frameShortLabel(url)}
             </span>
           </span>
@@ -58,18 +58,17 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
           target="_blank"
           rel="noreferrer"
           onClick={e => e.stopPropagation()}
-          className="group/print relative block overflow-hidden rounded-lg border border-ink-700/80 bg-ink-950 transition-colors hover:border-accent/50"
+          className="relative block overflow-hidden rounded-md border border-ink-700 bg-ink-950 transition-colors hover:border-accent/50"
           title={`Abrir print (${frameShortLabel(url)}) em tamanho cheio`}
         >
           <img
             src={frameUrl(url)}
             alt={`Print ${frameShortLabel(url)}`}
             loading="lazy"
-            className="aspect-video w-full object-cover transition-transform duration-300 group-hover/print:scale-[1.04]"
+            className="aspect-video w-full object-cover"
             onError={() => markFailed(url)}
           />
-          <span className="absolute inset-0 bg-linear-to-t from-black/55 via-transparent to-transparent" />
-          <span className="absolute bottom-1.5 left-1.5 rounded-md border border-white/10 bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-200 backdrop-blur-sm">
+          <span className="absolute bottom-1.5 left-1.5 rounded-sm bg-ink-950/85 px-1.5 py-0.5 text-[9px] font-medium text-paper-dim">
             {frameShortLabel(url)}
           </span>
         </a>

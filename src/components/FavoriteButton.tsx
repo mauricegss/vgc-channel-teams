@@ -31,16 +31,16 @@ const FavoriteButton = ({
   const styles =
     variant === 'overlay'
       ? isFavorite
-        ? 'border-amber-400/40 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-        : 'border-white/10 bg-black/50 text-slate-300 hover:border-amber-300/40 hover:text-amber-300'
+        ? 'border-accent/30 bg-ink-900/80 text-accent hover:bg-accent/15'
+        : 'border-ink-600/70 bg-ink-950/80 text-paper-dim hover:border-accent/40 hover:text-accent'
       : isFavorite
-        ? 'border-transparent bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-        : 'border-transparent text-slate-500 hover:bg-ink-800 hover:text-amber-300';
+        ? 'border-transparent text-accent hover:bg-accent/10'
+        : 'border-transparent text-faint hover:bg-ink-800 hover:text-accent';
 
   const sizing =
     size === 'sm'
       ? 'h-8 w-8 rounded-md [&>svg]:h-4 [&>svg]:w-4 sm:h-6 sm:w-6 sm:[&>svg]:h-3.5 sm:[&>svg]:w-3.5'
-      : 'h-8 w-8 rounded-lg [&>svg]:h-4 [&>svg]:w-4 sm:h-7 sm:w-7';
+      : 'h-9 w-9 rounded-md [&>svg]:h-4 [&>svg]:w-4 sm:h-7 sm:w-7';
 
   return (
     <button

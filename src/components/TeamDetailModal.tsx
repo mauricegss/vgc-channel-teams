@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ReceivedTeam } from '../types';
 import PokemonCard from './PokemonCard';
+import {
+  AlertIcon,
+  CheckIcon,
+  CloseIcon,
+  ExternalIcon,
+  StarIcon,
+} from './icons';
 import { formatDate, frameLabel, frameUrl } from '../utils';
 
 interface TeamDetailModalProps {
@@ -20,8 +27,8 @@ interface SectionHeadProps {
 const SectionHead = ({ title, hint, right }: SectionHeadProps) => (
   <div className="mb-1.5 flex shrink-0 items-end justify-between gap-3">
     <div>
-      <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{title}</h3>
-      {hint && <p className="mt-0.5 text-[11px] text-slate-600">{hint}</p>}
+      <h3 className="text-[13px] font-semibold leading-tight text-paper">{title}</h3>
+      {hint && <p className="mt-0.5 text-[11px] text-muted">{hint}</p>}
     </div>
     {right}
   </div>
@@ -71,41 +78,45 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
 
   return (
     <div
-      className="fixed inset-0 z-50 flex bg-black/80 backdrop-blur-md sm:items-center sm:justify-center sm:p-6"
+      className="fixed inset-0 z-50 flex bg-black/75 sm:items-center sm:justify-center sm:p-6"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Detalhes do time: ${team.videoTitle}`}
-        className={`glass relative flex h-dvh max-h-dvh w-full max-w-6xl flex-col overflow-hidden rounded-none border-ink-700/70 bg-ink-900/95 shadow-2xl sm:max-h-[min(88dvh,820px)] sm:rounded-2xl ${
+        className={`relative flex h-dvh max-h-dvh w-full max-w-6xl flex-col overflow-hidden rounded-none border-ink-700 bg-ink-900 sm:max-h-[min(88dvh,820px)] sm:rounded-xl sm:border ${
           hasImages ? 'sm:h-[min(88dvh,820px)]' : 'sm:h-auto'
         }`}
         onClick={e => e.stopPropagation()}
       >
         {/* Cabeçalho */}
-        <div className="flex shrink-0 items-start gap-3 border-b border-ink-700/60 bg-ink-900/95 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] backdrop-blur-xl sm:px-5 sm:py-3">
+        <div className="flex shrink-0 items-start gap-3 border-b border-ink-700/70 bg-ink-900 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:px-5 sm:py-3">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-              <span className="text-slate-300">{team.channelName}</span>
-              <span aria-hidden="true">·</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-tight text-muted">
+              <span className="font-medium text-paper-dim">{team.channelName}</span>
               <span>{formatDate(team.publishedAt)}</span>
-              <span aria-hidden="true">·</span>
               <a
                 href={team.videoUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="text-sky-400 transition-colors hover:text-sky-300 hover:underline"
+                className="inline-flex items-center gap-0.5 text-link transition-colors hover:text-link-soft hover:underline"
               >
-                ver vídeo ↗
+                Ver vídeo
+                <ExternalIcon className="h-3 w-3" />
               </a>
             </div>
-            <h2 className="mt-1 font-display text-sm font-bold leading-snug text-slate-100 sm:text-base">
+            <h2 className="mt-1 text-[15px] font-semibold leading-snug text-paper sm:text-base">
               {team.videoTitle}
             </h2>
           </div>
-          <button onClick={onClose} className="icon-btn" title="Fechar (Esc)" aria-label="Fechar">
-            ✕
+          <button
+            onClick={onClose}
+            className="icon-btn h-9 w-9"
+            title="Fechar (Esc)"
+            aria-label="Fechar"
+          >
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -116,13 +127,18 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             {team.rentalCode && (
               <button
                 onClick={() => void copyCode()}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-indigo-800/50 bg-indigo-950/40 px-3 py-2 font-mono text-xs text-indigo-200 transition-colors hover:border-indigo-700/70 hover:bg-indigo-900/50 sm:px-2.5 sm:py-1.5"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-ink-600 bg-ink-850 px-3 py-2 font-mono text-xs text-accent-soft transition-colors hover:border-accent/50 hover:bg-ink-800 sm:px-2.5 sm:py-1.5"
                 title="Clique para copiar o código de réplica"
               >
-                <span className="font-sans text-[8px] font-bold uppercase tracking-[0.14em] text-slate-500">
-                  código
-                </span>
-                {copiedCode ? 'copiado ✓' : team.rentalCode}
+                <span className="font-sans text-[10px] font-medium text-muted">Código</span>
+                {copiedCode ? (
+                  <span className="inline-flex items-center gap-1 font-sans font-semibold text-ok">
+                    <CheckIcon className="h-3.5 w-3.5" />
+                    Copiado
+                  </span>
+                ) : (
+                  team.rentalCode
+                )}
               </button>
             )}
 
@@ -131,14 +147,15 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 href={team.pokepasteUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-800/50 bg-sky-950/40 px-3 py-2 text-xs font-medium text-sky-300 transition-colors hover:border-sky-700/70 hover:bg-sky-900/50 sm:px-2.5 sm:py-1.5"
+                className="inline-flex items-center gap-1 rounded-md border border-link/30 bg-link/10 px-3 py-2 text-xs font-medium text-link transition-colors hover:border-link/50 hover:bg-link/15 hover:text-link-soft sm:px-2.5 sm:py-1.5"
               >
-                PokéPaste ↗
+                PokéPaste
+                <ExternalIcon className="h-3 w-3" />
               </a>
             )}
 
             {team.pokepasteAuthor && (
-              <span className="rounded-lg border border-ink-700/70 bg-ink-800/70 px-3 py-2 text-xs text-slate-400 sm:px-2.5 sm:py-1.5">
+              <span className="rounded-md border border-ink-700 bg-ink-850 px-3 py-2 text-xs text-paper-dim sm:px-2.5 sm:py-1.5">
                 por {team.pokepasteAuthor}
               </span>
             )}
@@ -148,22 +165,24 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 href={team.creatorUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-violet-900/60 bg-violet-950/40 px-3 py-2 text-xs font-medium text-violet-300 transition-colors hover:border-violet-800/70 hover:bg-violet-900/40 sm:px-2.5 sm:py-1.5"
+                className="inline-flex items-center gap-1 rounded-md border border-ink-600 bg-ink-850 px-3 py-2 text-xs font-medium text-paper-dim transition-colors hover:border-accent/50 hover:text-accent-soft sm:px-2.5 sm:py-1.5"
               >
-                Criador do time ↗
+                Criador do time
+                <ExternalIcon className="h-3 w-3" />
               </a>
             )}
 
             <button
               onClick={() => onToggleFavorite(team)}
               aria-pressed={isFavorite}
-              className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors sm:px-2.5 sm:py-1.5 ${
+              className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition-colors sm:px-2.5 sm:py-1.5 ${
                 isFavorite
-                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-                  : 'border-ink-600/70 bg-ink-800/70 text-slate-300 hover:border-amber-300/40 hover:text-amber-300'
+                  ? 'border-accent/40 bg-accent/15 text-accent'
+                  : 'border-ink-600 bg-ink-850 text-paper-dim hover:border-accent/40 hover:text-accent'
               }`}
             >
-              {isFavorite ? '★ Favoritado' : '☆ Favoritar'}
+              <StarIcon filled={isFavorite} className="h-3.5 w-3.5" />
+              {isFavorite ? 'Favoritado' : 'Favoritar'}
             </button>
           </div>
 
@@ -172,16 +191,19 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             <section className="flex shrink-0 flex-col sm:min-h-0 sm:flex-1 sm:overflow-hidden">
               <SectionHead
                 title="Composição do time"
-                hint="EVs, natureza e moves extraídos do PokéPaste"
+                hint="EVs, natureza e golpes extraídos do PokéPaste"
                 right={
                   <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                      team.team.length === 6
-                        ? 'bg-emerald-950/50 text-emerald-400'
-                        : 'bg-amber-950/50 text-amber-400'
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
+                      team.team.length === 6 ? 'text-ok' : 'text-warn'
                     }`}
                   >
-                    {team.team.length === 6 ? '✓ 6/6' : `⚠ ${team.team.length}/6`}
+                    {team.team.length === 6 ? (
+                      <CheckIcon className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlertIcon className="h-3.5 w-3.5" />
+                    )}
+                    {team.team.length} de 6
                   </span>
                 }
               />
@@ -198,9 +220,9 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             <section className="flex shrink-0 flex-col sm:min-h-0 sm:flex-1 sm:overflow-hidden">
               <SectionHead
                 title="Prints do time"
-                hint="Telas do jogo extraídas do vídeo — clique para ampliar"
+                hint="Telas extraídas do vídeo. Clique para ampliar."
                 right={
-                  <span className="rounded-md bg-ink-800/80 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                  <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-muted">
                     {images.length} {images.length === 1 ? 'print' : 'prints'}
                   </span>
                 }
@@ -213,19 +235,20 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 {images.map(url => (
                   <figure
                     key={url}
-                    className="flex flex-col overflow-hidden rounded-xl border border-ink-700/80 bg-ink-950 sm:min-h-0"
+                    className="flex flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-950 sm:min-h-0"
                   >
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-700/60 bg-ink-900/60 px-3 py-1.5">
-                      <figcaption className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-700/70 bg-ink-900 px-3 py-1.5">
+                      <figcaption className="text-[11px] font-medium text-paper-dim">
                         {frameLabel(url)}
                       </figcaption>
                       <a
                         href={frameUrl(url)}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[10px] text-slate-500 transition-colors hover:text-sky-300"
+                        className="inline-flex items-center gap-0.5 text-[11px] text-link transition-colors hover:text-link-soft hover:underline"
                       >
-                        abrir ↗
+                        Abrir
+                        <ExternalIcon className="h-3 w-3" />
                       </a>
                     </div>
                     <button
@@ -248,13 +271,14 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
 
           {/* Nenhum dado visual */}
           {!hasTeam && !hasImages && (
-            <div className="shrink-0 rounded-xl border border-dashed border-ink-700/80 bg-ink-950/40 px-5 py-8 text-center text-xs leading-relaxed text-slate-500">
+            <div className="shrink-0 rounded-lg border border-ink-700 bg-ink-850 px-5 py-8 text-center text-xs leading-relaxed text-muted">
               Este time não tem composição nem prints disponíveis.
               {team.rentalCode ? (
                 <>
                   <br />
-                  Use o código de réplica <span className="select-all font-mono text-indigo-300">{team.rentalCode}</span>{' '}
-                  no jogo para carregá-lo.
+                  Use o código de réplica{' '}
+                  <span className="select-all font-mono text-accent-soft">{team.rentalCode}</span> no
+                  jogo para carregá-lo.
                 </>
               ) : (
                 <> O vídeo não mostrou as telas do time.</>
@@ -274,7 +298,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             src={frameUrl(zoom)}
             alt={frameLabel(zoom)}
             onClick={e => e.stopPropagation()}
-            className="max-h-full max-w-full rounded-lg border border-white/10 object-contain shadow-2xl"
+            className="max-h-full max-w-full rounded-md border border-ink-700 object-contain"
           />
           <button
             onClick={() => setZoom(null)}
@@ -282,10 +306,10 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
             title="Fechar (Esc)"
             aria-label="Fechar print"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
-          <span className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[10px] text-slate-400 backdrop-blur">
-            clique fora ou ESC para fechar
+          <span className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink-900/90 px-3 py-1 text-[11px] text-paper-dim">
+            Clique fora ou pressione Esc para fechar
           </span>
         </div>
       )}

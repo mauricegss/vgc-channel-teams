@@ -7,6 +7,7 @@ import TeamList from './components/TeamList';
 import TeamDetailModal from './components/TeamDetailModal';
 import { AuthGate } from './components/AuthGate';
 import type { AuthUser } from './components/AuthGate';
+import { AlertIcon, CheckIcon, CloseIcon } from './components/icons';
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutos
 
@@ -54,33 +55,33 @@ interface NoticeProps {
 const Notice = ({ tone, onClose, children }: NoticeProps) => {
   const styles =
     tone === 'error'
-      ? 'border-red-900/60 bg-red-950/95 text-red-300'
-      : 'border-emerald-900/60 bg-emerald-950/95 text-emerald-300';
+      ? 'border-danger/40 bg-ink-850 text-danger'
+      : 'border-ok/40 bg-ink-850 text-ok';
 
   return (
     <div
-      className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] shadow-2xl backdrop-blur ${styles}`}
+      className={`pointer-events-auto flex items-start gap-2 rounded-md border px-3 py-2 text-[11px] ${styles}`}
     >
-      <span aria-hidden="true" className="mt-px shrink-0">
-        {tone === 'error' ? '⚠' : '✓'}
+      <span aria-hidden="true" className="mt-0.5 shrink-0">
+        {tone === 'error' ? <AlertIcon className="h-3.5 w-3.5" /> : <CheckIcon className="h-3.5 w-3.5" />}
       </span>
       <div className="min-w-0 flex-1 leading-relaxed">{children}</div>
       <button
         type="button"
         onClick={onClose}
-        className="shrink-0 cursor-pointer rounded px-0.5 text-current opacity-60 transition-opacity hover:opacity-100"
+        className="grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-sm text-current opacity-70 transition-opacity hover:opacity-100"
         aria-label="Fechar aviso"
       >
-        ✕
+        <CloseIcon className="h-3.5 w-3.5" />
       </button>
     </div>
   );
 };
 
 const PanelHeader = ({ title, count }: { title: string; count: number }) => (
-  <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-800/60 px-3">
-    <h2 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">{title}</h2>
-    <span className="text-[10px] tabular-nums text-slate-600">{count}</span>
+  <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-800 px-3">
+    <h2 className="text-xs font-semibold text-paper-dim">{title}</h2>
+    <span className="text-[11px] tabular-nums text-muted">{count}</span>
   </div>
 );
 
@@ -248,7 +249,7 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         if (!res.ok && !data.locked) throw new Error(data.error ?? 'Falha na sincronização.');
         if (data.locked) {
           setNotice(
-            'Já existe uma sincronização em andamento — os prints pendentes continuam na fila.'
+            'Já existe uma sincronização em andamento. Os prints pendentes continuam na fila.'
           );
           break;
         }
@@ -265,11 +266,11 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         }
         if (round === MAX_SYNC_ROUNDS) {
           setNotice(
-            `Sincronizado parcialmente: ${pending} vídeo(s) ainda na fila — clique em sync para continuar.`
+            `Sincronizado parcialmente: ainda há ${pending} vídeo(s) na fila. Clique em Sincronizar para continuar.`
           );
           break;
         }
-        setNotice(`Buscando prints que faltam… ${pending} vídeo(s) na fila.`);
+        setNotice(`Buscando prints restantes… ${pending} vídeo(s) na fila.`);
         await wait(SYNC_ROUND_DELAY_MS);
       }
     } catch (e) {
@@ -309,7 +310,7 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         }
         // Fecha o painel antes do sync (que pode encadear várias rodadas).
         void runSync();
-        setNotice('Canal adicionado! Buscando os times mais recentes…');
+        setNotice('Canal adicionado. Buscando os times mais recentes…');
       } catch (e) {
         const message = e instanceof Error ? e.message : 'Erro ao adicionar o canal.';
         setError(message);
@@ -335,7 +336,7 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         const removed = data.removedTeams ?? 0;
         setNotice(
           removed > 0
-            ? `Canal removido — ${removed} time(s) dele saíram do feed (favoritos mantidos).`
+            ? `Canal removido. ${removed} time(s) saíram do feed; os favoritos foram mantidos.`
             : 'Canal removido.'
         );
         await refresh();
@@ -401,7 +402,7 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
         </section>
 
         {/* Favoritos (coluna direita, independente do feed) */}
-        <aside className="hidden min-h-0 w-[320px] shrink-0 flex-col border-l border-ink-800/70 bg-ink-900/30 lg:flex xl:w-[360px] 2xl:w-[400px]">
+        <aside className="hidden min-h-0 w-[320px] shrink-0 flex-col border-l border-ink-800 bg-ink-900/40 lg:flex xl:w-[360px] 2xl:w-[400px]">
           <PanelHeader title="Favoritos" count={favorites.length} />
           <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
             <TeamList
@@ -420,28 +421,28 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
       {/* Favoritos no mobile: gaveta à direita */}
       {showFavorites && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-50 bg-black/65 lg:hidden"
           onClick={() => setShowFavorites(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Favoritos"
-            className="absolute inset-y-0 right-0 flex w-[min(92vw,380px)] flex-col border-l border-ink-800 bg-ink-900 shadow-2xl"
+            className="absolute inset-y-0 right-0 flex w-[min(92vw,380px)] flex-col border-l border-ink-800 bg-ink-900"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-ink-800/70 px-3">
-              <h2 className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                Favoritos <span className="ml-1 text-slate-600">{favorites.length}</span>
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-ink-800 px-3">
+              <h2 className="text-sm font-semibold text-paper">
+                Favoritos <span className="ml-1 text-xs tabular-nums text-muted">{favorites.length}</span>
               </h2>
               <button
                 type="button"
                 onClick={() => setShowFavorites(false)}
-                className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg text-slate-500 transition-colors hover:bg-ink-800 hover:text-slate-200"
+                className="grid h-9 w-9 cursor-pointer place-items-center rounded-md text-muted transition-colors hover:bg-ink-800 hover:text-paper"
                 title="Fechar"
                 aria-label="Fechar favoritos"
               >
-                ✕
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar pb-[env(safe-area-inset-bottom)]">
@@ -469,11 +470,11 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
             <Notice tone="error" onClose={() => setError(null)}>
               {error}
               {error.includes('Redis') && (
-                <div className="mt-1 text-red-400/80">
+                <div className="mt-1 text-danger/80">
                   {import.meta.env.DEV ? (
                     <>
                       Configure o Upstash e use{' '}
-                      <code className="rounded bg-red-950/60 px-1">vercel dev</code> ou faça
+                      <code className="rounded-sm bg-ink-800 px-1 font-mono">vercel dev</code> ou faça
                       deploy.
                     </>
                   ) : (
