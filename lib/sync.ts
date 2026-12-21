@@ -159,13 +159,23 @@ export async function runSync(username: string): Promise<SyncResult> {
     const liveVideoIds = new Set<string>();
     const touchedChannels: Channel[] = [];
 
+    const isTransientFeedError = (message: string): boolean =>
+      /^(?:Error: )?HTTP (?:429|5\d\d)\b/.test(message);
+
     feedResults.forEach(result => {
       if (result.status === 'rejected') {
-        errors.push(
+        const message =
           result.reason instanceof Error
             ? result.reason.message
-            : String(result.reason ?? 'Falha ao buscar o feed do canal')
-        );
+            : String(result.reason ?? 'Falha ao buscar o feed do canal');
+        // 503/429 do YouTube é oscilação do upstream (IP de datacenter), já
+        // repetida em fetchText; não é um erro acionável para o usuário.
+        // Mantém o feed anterior do canal e registra só no log do servidor.
+        if (isTransientFeedError(message)) {
+          console.warn('[sync] falha transitória no feed do canal:', message);
+        } else {
+          errors.push(message);
+        }
         return;
       }
       const { channel, videos } = result.value;
