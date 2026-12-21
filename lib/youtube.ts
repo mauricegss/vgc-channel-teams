@@ -25,20 +25,35 @@ export interface ResolvedChannel {
   handle?: string;
 }
 
+const RETRYABLE_HTTP = new Set([429, 500, 502, 503, 504]);
+const FETCH_TEXT_ATTEMPTS = 3;
+
 async function fetchText(url: string): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
-  try {
-    const res = await fetch(url, {
-      headers: HEADERS,
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status} ao buscar ${url}`);
-    return await res.text();
-  } finally {
-    clearTimeout(timer);
+  for (let attempt = 1; attempt <= FETCH_TEXT_ATTEMPTS; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    let retry = false;
+    try {
+      const res = await fetch(url, {
+        headers: HEADERS,
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (res.ok) return await res.text();
+      const error = new Error(`HTTP ${res.status} ao buscar ${url}`);
+      if (!RETRYABLE_HTTP.has(res.status) || attempt === FETCH_TEXT_ATTEMPTS) throw error;
+      // YouTube (principalmente o RSS) devolve 503/429 esporádico para IPs de
+      // datacenter; vale tentar de novo após uma pausa curta antes de desistir.
+      await res.body?.cancel().catch(() => {});
+      retry = true;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (retry) {
+      await new Promise(resolve => setTimeout(resolve, attempt * 400 + Math.random() * 250));
+    }
   }
+  throw new Error(`Falha ao buscar ${url}`);
 }
 
 /**

@@ -29,14 +29,18 @@ async function readJson<T>(res: Response): Promise<T> {
   const text = await res.text();
   if (!text) {
     throw new Error(
-      `A API não respondeu (HTTP ${res.status}). Rode \`npm run dev\` — ela sobe na porta 3001 junto com o site.`
+      import.meta.env.DEV
+        ? `A API não respondeu (HTTP ${res.status}). Rode \`npm run dev\` — ela sobe na porta 3001 junto com o site.`
+        : `A API não respondeu (HTTP ${res.status}). Tente novamente em alguns instantes.`
     );
   }
   try {
     return JSON.parse(text) as T;
   } catch {
     throw new Error(
-      `Resposta inválida da API (HTTP ${res.status}). Confira se \`npm run dev\` está rodando.`
+      import.meta.env.DEV
+        ? `Resposta inválida da API (HTTP ${res.status}). Confira se \`npm run dev\` está rodando.`
+        : `Resposta inválida da API (HTTP ${res.status}). Tente novamente em alguns instantes.`
     );
   }
 }
@@ -131,7 +135,9 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
     } catch (e) {
       setError(
         e instanceof TypeError
-          ? 'Não consegui acessar o servidor. Confira se `npm run dev` está rodando.'
+          ? import.meta.env.DEV
+            ? 'Não consegui acessar o servidor. Confira se `npm run dev` está rodando.'
+            : 'Não consegui acessar o servidor. Verifique sua conexão e tente novamente.'
           : e instanceof Error
             ? e.message
             : 'Erro desconhecido ao carregar os dados.'
@@ -458,8 +464,15 @@ function ChannelSpace({ user, onLogout }: ChannelSpaceProps) {
               {error}
               {error.includes('Redis') && (
                 <div className="mt-1 text-red-400/80">
-                  Configure o Upstash e use{' '}
-                  <code className="rounded bg-red-950/60 px-1">vercel dev</code> ou faça deploy.
+                  {import.meta.env.DEV ? (
+                    <>
+                      Configure o Upstash e use{' '}
+                      <code className="rounded bg-red-950/60 px-1">vercel dev</code> ou faça
+                      deploy.
+                    </>
+                  ) : (
+                    'Armazenamento indisponível no momento. Tente novamente em instantes.'
+                  )}
                 </div>
               )}
             </Notice>

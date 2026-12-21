@@ -161,7 +161,11 @@ export async function runSync(username: string): Promise<SyncResult> {
 
     feedResults.forEach(result => {
       if (result.status === 'rejected') {
-        errors.push(String(result.reason ?? 'Falha ao buscar o feed do canal'));
+        errors.push(
+          result.reason instanceof Error
+            ? result.reason.message
+            : String(result.reason ?? 'Falha ao buscar o feed do canal')
+        );
         return;
       }
       const { channel, videos } = result.value;
