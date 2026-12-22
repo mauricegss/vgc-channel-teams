@@ -28,7 +28,7 @@ const SectionHead = ({ title, hint, right }: SectionHeadProps) => (
   <div className="mb-1.5 flex shrink-0 items-end justify-between gap-3">
     <div>
       <h3 className="text-[13px] font-semibold leading-tight text-paper">{title}</h3>
-      {hint && <p className="mt-0.5 text-[11px] text-muted">{hint}</p>}
+      {hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}
     </div>
     {right}
   </div>
@@ -93,7 +93,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
         {/* Cabeçalho */}
         <div className="flex shrink-0 items-start gap-3 border-b border-ink-700/70 bg-ink-900 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] sm:px-5 sm:py-3">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-tight text-muted">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-tight text-muted">
               <span className="font-medium text-paper-dim">{team.channelName}</span>
               <span>{formatDate(team.publishedAt)}</span>
               <a
@@ -130,7 +130,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-ink-600 bg-ink-850 px-3 py-2 font-mono text-xs text-accent-soft transition-colors hover:border-accent/50 hover:bg-ink-800 sm:px-2.5 sm:py-1.5"
                 title="Clique para copiar o código de réplica"
               >
-                <span className="font-sans text-[10px] font-medium text-muted">Código</span>
+                <span className="font-sans text-xs font-medium text-muted">Código</span>
                 {copiedCode ? (
                   <span className="inline-flex items-center gap-1 font-sans font-semibold text-ok">
                     <CheckIcon className="h-3.5 w-3.5" />
@@ -194,7 +194,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 hint="EVs, natureza e golpes extraídos do PokéPaste"
                 right={
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium ${
                       team.team.length === 6 ? 'text-ok' : 'text-warn'
                     }`}
                   >
@@ -222,7 +222,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                 title="Prints do time"
                 hint="Telas extraídas do vídeo. Clique para ampliar."
                 right={
-                  <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-muted">
+                  <span className="shrink-0 whitespace-nowrap text-xs font-medium text-muted">
                     {images.length} {images.length === 1 ? 'print' : 'prints'}
                   </span>
                 }
@@ -238,14 +238,14 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
                     className="flex flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-950 sm:min-h-0"
                   >
                     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-700/70 bg-ink-900 px-3 py-1.5">
-                      <figcaption className="text-[11px] font-medium text-paper-dim">
+                      <figcaption className="text-xs font-medium text-paper-dim">
                         {frameLabel(url)}
                       </figcaption>
                       <a
                         href={frameUrl(url)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-0.5 text-[11px] text-link transition-colors hover:text-link-soft hover:underline"
+                        className="inline-flex items-center gap-0.5 text-xs text-link transition-colors hover:text-link-soft hover:underline"
                       >
                         Abrir
                         <ExternalIcon className="h-3 w-3" />
@@ -271,7 +271,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
 
           {/* Nenhum dado visual */}
           {!hasTeam && !hasImages && (
-            <div className="shrink-0 rounded-lg border border-ink-700 bg-ink-850 px-5 py-8 text-center text-xs leading-relaxed text-muted">
+            <div className="shrink-0 rounded-lg border border-ink-700 bg-ink-850 px-5 py-8 text-center text-[13px] leading-relaxed text-muted">
               Este time não tem composição nem prints disponíveis.
               {team.rentalCode ? (
                 <>
@@ -308,7 +308,7 @@ const TeamDetailModal = ({ team, isFavorite, onClose, onToggleFavorite }: TeamDe
           >
             <CloseIcon className="h-4 w-4" />
           </button>
-          <span className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink-900/90 px-3 py-1 text-[11px] text-paper-dim">
+          <span className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink-900/90 px-3 py-1 text-xs text-paper-dim">
             Clique fora ou pressione Esc para fechar
           </span>
         </div>

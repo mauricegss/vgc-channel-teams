@@ -27,7 +27,7 @@ const TeamBadges = ({ team }: TeamBadgesProps) => {
   if (!team.rentalCode && !team.pokepasteUrl) return null;
 
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-tight">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-tight">
       {team.rentalCode && (
         <button
           onClick={e => {

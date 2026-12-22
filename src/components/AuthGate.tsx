@@ -157,7 +157,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
               <h1 className="truncate font-display text-xl font-semibold leading-none text-paper">
                 {appName}
               </h1>
-              <p className="mt-1 text-xs text-muted">
+              <p className="mt-1 text-[13px] text-muted">
                 {mode === 'login'
                   ? 'Entre para acessar seus canais e favoritos.'
                   : 'Crie uma conta para salvar seus canais e favoritos.'}
@@ -184,7 +184,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:gap-3" noValidate>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-medium text-paper-dim">Usuário</span>
+              <span className="text-xs font-medium text-paper-dim">Usuário</span>
               <input
                 type="text"
                 name="username"
@@ -199,7 +199,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-medium text-paper-dim">Senha</span>
+              <span className="text-xs font-medium text-paper-dim">Senha</span>
               <input
                 type="password"
                 name="password"
@@ -213,7 +213,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
 
             {mode === 'register' && (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[11px] font-medium text-paper-dim">Confirmar senha</span>
+                <span className="text-xs font-medium text-paper-dim">Confirmar senha</span>
                 <input
                   type="password"
                   name="confirmPassword"
@@ -229,7 +229,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             {error && (
               <p
                 role="alert"
-                className="rounded-md border border-danger/40 bg-ink-850 px-3 py-2 text-[11px] leading-relaxed text-danger"
+                className="rounded-md border border-danger/40 bg-ink-850 px-3 py-2 text-[13px] leading-relaxed text-danger"
               >
                 {error}
               </p>
@@ -244,7 +244,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
             </button>
           </form>
 
-          <p className="mt-3 text-center text-[11px] text-muted sm:mt-4">
+          <p className="mt-3 text-center text-xs text-muted sm:mt-4">
             {mode === 'login' ? 'Ainda não tem conta?' : 'Já tem uma conta?'}{' '}
             <button
               type="button"
@@ -258,7 +258,7 @@ export function AuthGate({ appName, children }: AuthGateProps) {
           <div className="mt-3 border-t border-ink-800 pt-3 text-center sm:mt-5 sm:pt-4">
             <a
               href="/"
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted transition-colors hover:text-paper"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-paper"
             >
               <ArrowLeftIcon className="h-3 w-3" />
               VGC Project Hub
@@ -304,7 +304,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
       <button
         type="button"
         onClick={() => setOpen(value => !value)}
-        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-ink-700 bg-ink-850 px-0 text-[11px] font-medium text-paper-dim transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-paper sm:h-8 sm:w-auto sm:justify-start sm:px-2"
+        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-ink-700 bg-ink-850 px-0 text-xs font-medium text-paper-dim transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-paper sm:h-8 sm:w-auto sm:justify-start sm:px-2"
         title={`Conta de @${user.username}`}
         aria-label={`Conta de @${user.username}`}
         aria-haspopup="menu"
@@ -320,8 +320,8 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
           className="absolute right-0 top-full z-[80] mt-1.5 w-48 overflow-hidden rounded-lg border border-ink-700 bg-ink-900"
         >
           <div className="border-b border-ink-800 px-3 py-2">
-            <p className="truncate text-[11px] font-semibold text-paper">@{user.username}</p>
-            <p className="mt-0.5 text-[10px] text-muted">Canais e favoritos desta conta</p>
+            <p className="truncate text-xs font-semibold text-paper">@{user.username}</p>
+            <p className="mt-0.5 text-xs text-muted">Canais e favoritos desta conta</p>
           </div>
           <button
             type="button"
@@ -330,7 +330,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
               setOpen(false);
               setShowPassword(true);
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-paper-dim transition-colors hover:bg-ink-800 hover:text-paper sm:py-2"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs text-paper-dim transition-colors hover:bg-ink-800 hover:text-paper sm:py-2"
           >
             Alterar senha
           </button>
@@ -341,7 +341,7 @@ export function AccountButton({ user, onLogout }: AccountButtonProps) {
               setOpen(false);
               void onLogout();
             }}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[11px] text-danger transition-colors hover:bg-danger/10 sm:py-2"
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs text-danger transition-colors hover:bg-danger/10 sm:py-2"
           >
             Sair da conta
           </button>
@@ -450,7 +450,7 @@ function PasswordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess:
           {error && (
             <p
               role="alert"
-              className="rounded-md border border-danger/40 bg-ink-850 px-3 py-2 text-[11px] text-danger"
+              className="rounded-md border border-danger/40 bg-ink-850 px-3 py-2 text-[13px] text-danger"
             >
               {error}
             </p>

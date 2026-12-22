@@ -74,7 +74,7 @@ const TopBar = ({
             syncing ? 'bg-accent' : errorCount > 0 ? 'bg-warn' : 'bg-ok'
           }`}
         />
-        <span className="whitespace-nowrap text-[11px] leading-none text-muted">
+        <span className="whitespace-nowrap text-xs leading-none text-muted">
           {syncing ? 'sincronizando…' : `sync ${formatRelative(meta.lastSyncAt)}`}
         </span>
       </div>
@@ -85,7 +85,7 @@ const TopBar = ({
           type="button"
           onClick={() => void onSync()}
           disabled={syncing || channels.length === 0}
-          className="inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md bg-accent px-1.5 text-[11px] font-semibold text-on-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45 sm:order-3 sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5"
+          className="inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md bg-accent px-1.5 text-xs font-semibold text-on-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45 sm:order-3 sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2.5"
           title={channels.length === 0 ? 'Adicione um canal primeiro' : 'Buscar times novos agora'}
           aria-label={syncing ? 'Sincronizando' : 'Sincronizar agora'}
         >
@@ -109,7 +109,7 @@ const TopBar = ({
         <button
           type="button"
           onClick={onOpenFavorites}
-          className="inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-ink-700 bg-ink-850 px-1.5 text-[11px] font-semibold text-paper-dim transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-paper sm:order-6 sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2 lg:hidden"
+          className="inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-ink-700 bg-ink-850 px-1.5 text-xs font-semibold text-paper-dim transition-colors hover:border-ink-600 hover:bg-ink-800 hover:text-paper sm:order-6 sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2 lg:hidden"
           aria-label={`Abrir favoritos (${favoriteCount})`}
         >
           <StarIcon filled={false} className="h-3.5 w-3.5 shrink-0" />

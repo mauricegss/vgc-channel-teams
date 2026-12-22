@@ -81,7 +81,7 @@ const TeamList = ({
               : 'Nenhum canal conectado'
             : 'Nenhum favorito ainda'}
         </p>
-        <p className="mx-auto mt-1 max-w-[240px] text-[11px] leading-relaxed text-muted">
+        <p className="mx-auto mt-1 max-w-[240px] text-[13px] leading-relaxed text-muted">
           {isFeed
             ? hasChannels
               ? 'Clique em Sincronizar para buscar os vídeos mais recentes.'

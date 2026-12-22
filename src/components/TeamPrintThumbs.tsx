@@ -40,7 +40,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
               className="aspect-video w-full object-cover"
               onError={() => markFailed(url)}
             />
-            <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-ink-950/85 px-1 text-[8px] font-medium leading-4 text-paper-dim">
+            <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-ink-950/85 px-1 text-xs font-medium leading-4 text-paper-dim">
               {frameShortLabel(url)}
             </span>
           </span>
@@ -68,7 +68,7 @@ const TeamPrintThumbs = ({ images, variant = 'card' }: TeamPrintThumbsProps) => 
             className="aspect-video w-full object-cover"
             onError={() => markFailed(url)}
           />
-          <span className="absolute bottom-1.5 left-1.5 rounded-sm bg-ink-950/85 px-1.5 py-0.5 text-[9px] font-medium text-paper-dim">
+          <span className="absolute bottom-1.5 left-1.5 rounded-sm bg-ink-950/85 px-1.5 py-0.5 text-xs font-medium text-paper-dim">
             {frameShortLabel(url)}
           </span>
         </a>

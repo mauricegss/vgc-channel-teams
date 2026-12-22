@@ -54,7 +54,7 @@ const TeamRow = ({ team, variant, isFavorite, onSelect, onToggleFavorite }: Team
           }}
         />
         {hasImages && !hasTeam && (
-          <span className="absolute bottom-0.5 right-0.5 rounded-sm bg-ink-950/90 px-1 text-[9px] font-medium leading-4 text-paper-dim">
+          <span className="absolute bottom-0.5 right-0.5 rounded-sm bg-ink-950/90 px-1 text-xs font-medium leading-4 text-paper-dim">
             {images.length} prints
           </span>
         )}
@@ -68,7 +68,7 @@ const TeamRow = ({ team, variant, isFavorite, onSelect, onToggleFavorite }: Team
           {team.videoTitle}
         </div>
 
-        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-tight text-muted">
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-tight text-muted">
           <span className="truncate text-paper-dim">{team.channelName}</span>
           <span className="shrink-0">{formatDate(team.publishedAt)}</span>
         </div>
@@ -87,12 +87,12 @@ const TeamRow = ({ team, variant, isFavorite, onSelect, onToggleFavorite }: Team
           ) : hasImages ? (
             <TeamPrintThumbs images={images} variant="mini" />
           ) : (
-            <span className="text-[9px] text-faint">sem composição</span>
+            <span className="text-xs text-faint">sem composição</span>
           )}
 
           {isFeed && hasTeam && (
             <span
-              className={`shrink-0 text-[9px] font-semibold tabular-nums ${
+              className={`shrink-0 text-xs font-semibold tabular-nums ${
                 team.team.length === 6 ? 'text-ok/90' : 'text-warn'
               }`}
             >

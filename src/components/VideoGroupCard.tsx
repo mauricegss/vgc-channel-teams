@@ -53,7 +53,7 @@ const GroupTeamRow = ({ team, isFavorite, onSelect, onToggleFavorite }: GroupTea
         ) : images.length > 0 ? (
           <TeamPrintThumbs images={images} variant="mini" />
         ) : (
-          <span className="text-[9px] text-faint">sem composição</span>
+          <span className="text-xs text-faint">sem composição</span>
         )}
       </div>
 
@@ -102,7 +102,7 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
               e.currentTarget.src = `https://i.ytimg.com/vi/${head.videoId}/hqdefault.jpg`;
             }}
           />
-          <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-ink-950/90 px-1 text-[9px] font-semibold leading-4 text-paper-dim">
+          <span className="absolute bottom-0.5 left-0.5 rounded-sm bg-ink-950/90 px-1 text-xs font-semibold leading-4 text-paper-dim">
             {teams.length} times
           </span>
         </div>
@@ -114,7 +114,7 @@ const VideoGroupCard = ({ teams, favoriteIds, onSelect, onToggleFavorite }: Vide
           >
             {head.videoTitle}
           </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-tight text-muted">
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-tight text-muted">
             <span className="truncate text-paper-dim">{head.channelName}</span>
             <span className="shrink-0">{formatDate(head.publishedAt)}</span>
             <span className="hidden shrink-0 text-accent-soft sm:inline">

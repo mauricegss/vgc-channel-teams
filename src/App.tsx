@@ -60,7 +60,7 @@ const Notice = ({ tone, onClose, children }: NoticeProps) => {
 
   return (
     <div
-      className={`pointer-events-auto flex items-start gap-2 rounded-md border px-3 py-2 text-[11px] ${styles}`}
+      className={`pointer-events-auto flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${styles}`}
     >
       <span aria-hidden="true" className="mt-0.5 shrink-0">
         {tone === 'error' ? <AlertIcon className="h-3.5 w-3.5" /> : <CheckIcon className="h-3.5 w-3.5" />}
@@ -81,7 +81,7 @@ const Notice = ({ tone, onClose, children }: NoticeProps) => {
 const PanelHeader = ({ title, count }: { title: string; count: number }) => (
   <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-800 px-3">
     <h2 className="text-xs font-semibold text-paper-dim">{title}</h2>
-    <span className="text-[11px] tabular-nums text-muted">{count}</span>
+    <span className="text-xs tabular-nums text-muted">{count}</span>
   </div>
 );
 

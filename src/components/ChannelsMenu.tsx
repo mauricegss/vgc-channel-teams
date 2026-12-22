@@ -128,7 +128,7 @@ const ChannelsMenu = ({
           <p className="font-display text-lg font-semibold leading-none text-paper">
             Canais monitorados
           </p>
-          <p className="mt-1 text-[11px] text-muted">
+          <p className="mt-1 text-xs text-muted">
             {channels.length === 0
               ? 'Nenhum canal conectado'
               : `${channels.length} canal${channels.length > 1 ? 'is' : ''} no feed`}
@@ -199,12 +199,12 @@ const ChannelsMenu = ({
                   href={channel.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="block truncate text-xs font-semibold text-paper transition-colors hover:text-accent-soft sm:text-[11px]"
+                  className="block truncate text-xs font-semibold text-paper transition-colors hover:text-accent-soft sm:text-xs"
                   title={channel.url}
                 >
                   {channel.name}
                 </a>
-                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-muted sm:text-[9.5px]">
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted sm:text-xs">
                   <span className="truncate">{channel.handle ?? channel.id}</span>
                   {channel.lastCheckedAt && (
                     <span className="shrink-0 text-faint">
@@ -231,13 +231,13 @@ const ChannelsMenu = ({
           ))}
         </ul>
       ) : (
-        <p className="mt-2 rounded-md border border-ink-700 bg-ink-850 px-3 py-3 text-center text-[11px] leading-relaxed text-muted">
+        <p className="mt-2 rounded-md border border-ink-700 bg-ink-850 px-3 py-3 text-center text-xs leading-relaxed text-muted">
           Cole o link ou o @ de um canal para começar a receber os times dos vídeos.
         </p>
       )}
 
       {/* Status do sync */}
-      <div className="mt-2.5 border-t border-ink-800 pt-2 text-[11px] leading-relaxed text-muted sm:text-[10px]">
+      <div className="mt-2.5 border-t border-ink-800 pt-2 text-xs leading-relaxed text-muted sm:text-xs">
         <div className="flex items-center gap-1.5">
           <span
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -269,15 +269,15 @@ const ChannelsMenu = ({
 
       {/* Como funciona */}
       <details className="group mt-2 border-t border-ink-800 pt-1.5">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-1.5 text-[11px] font-semibold text-paper-dim transition-colors hover:text-paper sm:text-[10.5px] [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-1.5 text-xs font-semibold text-paper-dim transition-colors hover:text-paper sm:text-xs [&::-webkit-details-marker]:hidden">
           Como funciona o feed
           <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-faint transition-transform group-open:rotate-180" />
         </summary>
-        <p className="px-1 pb-1 text-[10.5px] leading-relaxed text-muted">
+        <p className="px-1 pb-1 text-xs leading-relaxed text-muted">
           A sincronização, manual ou de hora em hora, lê o RSS dos canais e procura links do
           PokéPaste e códigos de réplica na descrição dos vídeos. Quando não há paste, o app extrai
           os prints do próprio vídeo. A janela de datas fica em{' '}
-          <code className="rounded-sm bg-ink-800 px-1 font-mono text-[10px] text-paper-dim">
+          <code className="rounded-sm bg-ink-800 px-1 font-mono text-xs text-paper-dim">
             lib/config.ts
           </code>
           .
@@ -295,7 +295,7 @@ const ChannelsMenu = ({
           aria-expanded={open}
           aria-haspopup="dialog"
           aria-label="Canais monitorados"
-          className={`inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md border px-1.5 text-[11px] font-semibold transition-colors sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2 ${
+          className={`inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md border px-1.5 text-xs font-semibold transition-colors sm:h-8 sm:w-auto sm:flex-none sm:gap-1.5 sm:px-2 ${
             open
               ? 'border-ink-600 bg-ink-800 text-paper'
               : 'border-ink-700 bg-ink-850 text-paper-dim hover:border-ink-600 hover:bg-ink-800 hover:text-paper'
@@ -304,7 +304,7 @@ const ChannelsMenu = ({
           <TvIcon className="h-4 w-4 shrink-0" />
           <span className="truncate">Canais</span>
           <span
-            className={`rounded-sm px-1 py-px text-[10px] font-semibold tabular-nums sm:px-1.5 ${
+            className={`rounded-sm px-1 py-px text-xs font-semibold tabular-nums sm:px-1.5 ${
               open ? 'bg-accent/20 text-accent-soft' : 'bg-ink-900 text-muted'
             }`}
           >
